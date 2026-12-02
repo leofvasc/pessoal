@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OCR Local</title>
+<style>
+:root {
+  --fundo: #f6f7f9; --cartao: #ffffff; --texto: #17191c; --suave: #555b63; --borda: #cfd4da;
+  --acao: #0b57a4; --acao-texto: #ffffff; --ok: #1d6b35; --alerta-fundo: #fff4d6; --alerta: #6b4500;
+  --erro: #a1261b; --barra: #dfe3e8; --foco: #0b57a4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fundo: #121417; --cartao: #1b1e22; --texto: #eceff3; --suave: #aab1ba; --borda: #3a4047;
+    --acao: #6fb0ff; --acao-texto: #0d1117; --ok: #6fd28d; --alerta-fundo: #3a2f12; --alerta: #ffd58a;
+    --erro: #ff8f84; --barra: #2c3137; --foco: #6fb0ff;
+  }
+}
+@media (prefers-contrast: more) { :root { --borda: currentColor; --suave: var(--texto); } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fundo); color: var(--texto); font: 17px/1.5 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 56rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+h1 { font-size: 1.6rem; margin: 0 0 .2rem; } h2 { font-size: 1.2rem; margin: 0 0 .6rem; }
+p { margin: .3rem 0; } .suave { color: var(--suave); }
+.cartao { background: var(--cartao); border: 1px solid var(--borda); border-radius: 10px; padding: 1rem 1.1rem; margin: 1rem 0; }
+button { font: inherit; border-radius: 8px; border: 1px solid var(--borda); background: var(--cartao); color: var(--texto);
+  padding: .45rem .9rem; cursor: pointer; min-height: 44px; }
+button.principal { background: var(--acao); color: var(--acao-texto); border-color: var(--acao); font-weight: 600; padding: .6rem 1.2rem; }
+button:focus-visible, select:focus-visible, input:focus-visible, .zona:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+button[disabled] { opacity: .5; cursor: default; }
+.zona { border: 2px dashed var(--borda); border-radius: 10px; padding: 1.2rem; text-align: center; margin-top: .8rem; }
+.zona.ativa { border-color: var(--acao); background: color-mix(in srgb, var(--acao) 10%, transparent); }
+.linha { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+label { font-weight: 600; } select { font: inherit; padding: .35rem; border-radius: 6px; min-height: 40px;
+  background: var(--cartao); color: var(--texto); border: 1px solid var(--borda); }
+.caminho { word-break: break-all; font-family: Consolas, monospace; font-size: .92rem; }
+ul.trabalhos { list-style: none; padding: 0; margin: 0; }
+ul.trabalhos > li { border-top: 1px solid var(--borda); padding: .9rem 0; }
+ul.trabalhos > li:first-child { border-top: 0; }
+.nome { font-weight: 600; word-break: break-all; }
+progress { width: 100%; height: 14px; accent-color: var(--acao); }
+.estado-concluido, .estado-reaproveitado { color: var(--ok); font-weight: 600; }
+.estado-erro { color: var(--erro); font-weight: 600; } .estado-cancelado { color: var(--suave); font-weight: 600; }
+.aviso { background: var(--alerta-fundo); color: var(--alerta); border-radius: 8px; padding: .5rem .7rem; margin-top: .5rem; }
+.acoes { margin-top: .5rem; }
+footer { margin-top: 2rem; }
+.oculto { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>OCR Local</h1>
+    <p class="suave">Versão {{VERSAO}}. Reconhece o texto de PDFs digitalizados neste computador, sem internet.
+      O PDF original não é alterado: o resultado é uma cópia terminada em <b>_OCR.pdf</b>, pronta para o Pseudonimizador.</p>
+  </header>
+
+  <section class="cartao" aria-labelledby="t-enviar">
+    <h2 id="t-enviar">1. Escolha o PDF</h2>
+    <div class="linha">
+      <button class="principal" id="escolher" type="button">Escolher PDF…</button>
+      <span class="suave" id="dica-escolher">O resultado fica na mesma pasta do original.</span>
+    </div>
+    <div class="zona" id="zona" tabindex="0" role="button" aria-describedby="dica-zona">
+      <p><b>Ou arraste o PDF para cá</b> (ou pressione Enter para procurar).</p>
+      <p class="suave" id="dica-zona">Arquivos arrastados são gravados na pasta abaixo, porque o navegador não informa a pasta de origem.</p>
+      <input type="file" id="arquivo" accept="application/pdf,.pdf" multiple class="oculto" tabindex="-1" aria-hidden="true">
+    </div>
+    <p style="margin-top:.6rem">Pasta para arquivos arrastados: <span class="caminho" id="pasta"></span>
+      <button type="button" id="mudar-pasta">Mudar…</button></p>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-opcoes">
+    <h2 id="t-opcoes">2. Opções</h2>
+    <div class="linha">
+      <label for="modelo">Reconhecimento</label>
+      <select id="modelo">
+        <option value="preciso">Preciso (recomendado)</option>
+        <option value="rapido">Rápido (cerca de 3 vezes mais rápido, erra mais em cópias ruins)</option>
+      </select>
+      <span class="suave" id="processos"></span>
+    </div>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-trab">
+    <h2 id="t-trab">3. Andamento e resultados</h2>
+    <p id="vazio" class="suave">Nenhum PDF enviado nesta sessão.</p>
+    <ul class="trabalhos" id="lista"></ul>
+  </section>
+
+  <p class="oculto" aria-live="polite" id="anuncio"></p>
+
+  <footer class="linha">
+    <button type="button" id="encerrar">Encerrar o OCR Local</button>
+    <span class="suave">Fechar esta aba não interrompe o reconhecimento em andamento.</span>
+  </footer>
+</main>
+<script>
+"use strict";
+const H = { "X-OCR-Local": "1" };
+let config = {};
+const anunciados = {};
+
+async function api(metodo, caminho, corpo, tipo) {
+  const op = { method: metodo, headers: { ...H }, credentials: "same-origin" };
+  if (corpo !== undefined) {
+    op.headers["Content-Type"] = tipo || "application/json";
+    op.body = tipo ? corpo : JSON.stringify(corpo);
+  }
+  const r = await fetch(caminho, op);
+  let d = {};
+  try { d = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(d.erro || ("Erro " + r.status));
+  return d;
+}
+function anunciar(t) { const a = document.getElementById("anuncio"); a.textContent = ""; setTimeout(() => a.textContent = t, 50); }
+function el(tag, attrs, ...filhos) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const f of filhos) if (f != null) e.append(f);
+  return e;
+}
+function faixas(nums) {
+  if (!nums || !nums.length) return "";
+  nums = [...nums].sort((a, b) => a - b);
+  const out = []; let i0 = nums[0], ant = nums[0];
+  for (const n of nums.slice(1).concat([null])) {
+    if (n !== null && n === ant + 1) { ant = n; continue; }
+    out.push(i0 === ant ? String(i0) : i0 + "–" + ant);
+    if (n !== null) { i0 = ant = n; }
+  }
+  return out.join(", ");
+}
+function tempo(s) {
+  if (s == null) return "";
+  if (s < 60) return "menos de 1 minuto";
+  const m = Math.round(s / 60); return "cerca de " + m + " minuto" + (m > 1 ? "s" : "");
+}
+const NOMES = { na_fila: "Na fila", examinando: "Examinando", reconhecendo: "Reconhecendo", gravando: "Gravando",
+  concluido: "Concluído", reaproveitado: "Concluído (resultado anterior)", cancelado: "Cancelado", erro: "Erro" };
+const FINAIS = ["concluido", "reaproveitado", "cancelado", "erro"];
+
+function desenhar(lista) {
+  const ul = document.getElementById("lista");
+  document.getElementById("vazio").hidden = lista.length > 0;
+  const focoId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.chave : null;
+  ul.replaceChildren();
+  for (const t of lista.slice().reverse()) {
+    const li = el("li", { "aria-label": t.nome });
+    li.append(el("div", { class: "nome" }, t.nome));
+    const estado = el("span", { class: "estado-" + t.estado }, NOMES[t.estado] || t.estado);
+    const etapa = (t.etapa && t.etapa !== "Concluído" && t.etapa !== NOMES[t.estado]) ? t.etapa : "";
+    li.append(el("div", {}, estado, etapa ? " · " : "", etapa));
+    if (!FINAIS.includes(t.estado)) {
+      const pr = el("progress", { max: "100", value: String(Math.round(t.progresso * 100)), "aria-label": "Andamento de " + t.nome });
+      li.append(pr);
+      const det = [];
+      if (t.folhas_ocr) det.push(t.folhas_feitas + " de " + t.folhas_ocr + " folhas digitalizadas");
+      if (t.retomadas) det.push(t.retomadas + " retomadas de uma execução anterior");
+      if (t.restante_s != null) det.push("faltam " + tempo(t.restante_s));
+      if (det.length) li.append(el("p", { class: "suave" }, det.join(" · ")));
+    }
+    if (t.estado === "erro" && t.erro) li.append(el("p", { class: "aviso", role: "alert" }, t.erro));
+    const r = t.resumo || {};
+    if (["concluido", "reaproveitado"].includes(t.estado)) {
+      const partes = [];
+      partes.push(r.folhas_com_ocr + " folha(s) com OCR de " + r.folhas + ".");
+      if (r.nota_media != null) partes.push("Nota média " + r.nota_media + " de 100.");
+      if (r.giradas && r.giradas.length) partes.push("Endireitadas: " + faixas(r.giradas) + ".");
+      if (t.duracao_s) partes.push("Tempo: " + tempo(t.duracao_s).replace("cerca de ", "") + ".");
+      li.append(el("p", {}, partes.join(" ")));
+      const conferir = [...new Set([...(r.duvidosas || []), ...(r.com_trechos_ilegiveis || []),
+        ...(r.com_numeros_a_conferir || []), ...(r.sem_resultado || []), ...(r.falhas || [])])];
+      if (conferir.length) {
+        li.append(el("p", { class: "aviso" }, "Confira estas folhas antes de pseudonimizar: " + faixas(conferir) +
+          ". Um nome ou número mal lido não é trocado pelo Pseudonimizador. Veja o relatório."));
+      }
+      if (!anunciados[t.id]) { anunciados[t.id] = 1; anunciar(t.nome + ": concluído."); }
+    }
+    const acoes = el("div", { class: "linha acoes" });
+    if (!FINAIS.includes(t.estado)) {
+      acoes.append(el("button", { type: "button", "data-chave": "c" + t.id, onclick: () => api("POST", "/api/v1/trabalhos/" + t.id + "/cancelar", {}).catch(alert) }, "Cancelar"));
+    } else {
+      if (t.destino && ["concluido", "reaproveitado"].includes(t.estado)) {
+        acoes.append(el("button", { type: "button", class: "principal", "data-chave": "p" + t.id, onclick: () => abrir(t.id, "pdf") }, "Abrir PDF"));
+        acoes.append(el("button", { type: "button", "data-chave": "d" + t.id, onclick: () => abrir(t.id, "pasta") }, "Abrir pasta"));
+        if (t.relatorio) acoes.append(el("button", { type: "button", "data-chave": "r" + t.id, onclick: () => abrir(t.id, "relatorio") }, "Ver relatório"));
+      }
+      acoes.append(el("button", { type: "button", "data-chave": "x" + t.id, onclick: () => api("DELETE", "/api/v1/trabalhos/" + t.id).then(atualizar).catch(alert) }, "Tirar da lista"));
+    }
+    li.append(acoes);
+    if (t.destino && ["concluido", "reaproveitado"].includes(t.estado)) li.append(el("p", { class: "suave caminho" }, t.destino));
+    ul.append(li);
+  }
+  if (focoId) { const f = ul.querySelector('[data-chave="' + focoId + '"]'); if (f) f.focus(); }
+}
+async function abrir(id, alvo) { try { await api("POST", "/api/v1/trabalhos/" + id + "/abrir", { alvo }); } catch (e) { alert(e.message); } }
+async function atualizar() {
+  try { const d = await api("GET", "/api/v1/trabalhos"); desenhar(d.trabalhos); }
+  catch (e) { document.getElementById("vazio").textContent = "O OCR Local foi encerrado. Abra pelo atalho para continuar."; document.getElementById("vazio").hidden = false; }
+}
+async function carregarConfig() {
+  config = await api("GET", "/api/v1/config");
+  document.getElementById("pasta").textContent = config.pasta_saida;
+  document.getElementById("modelo").value = config.modelo || "preciso";
+  document.getElementById("processos").textContent = "Usando " + config.processos_efetivos + " processo(s) em paralelo.";
+  if (!config.windows) {
+    document.getElementById("escolher").hidden = true;
+    document.getElementById("dica-escolher").textContent = "Neste sistema, arraste o PDF para a área abaixo.";
+    document.getElementById("mudar-pasta").hidden = true;
+  }
+}
+async function enviarArquivos(arquivos) {
+  for (const a of arquivos) {
+    if (!/\.pdf$/i.test(a.name)) { alert("Somente arquivos PDF: " + a.name); continue; }
+    try {
+      anunciar("Recebendo " + a.name + "…");
+      await api("POST", "/api/v1/trabalhos?nome=" + encodeURIComponent(a.name) + "&modelo=" + encodeURIComponent(document.getElementById("modelo").value), a, "application/pdf");
+    } catch (e) { alert(e.message); }
+  }
+  atualizar();
+}
+document.getElementById("escolher").addEventListener("click", async () => {
+  try { const d = await api("POST", "/api/v1/escolher", {}); if (d.trabalhos.length) anunciar(d.trabalhos.length + " arquivo(s) na fila."); atualizar(); }
+  catch (e) { alert(e.message); }
+});
+document.getElementById("mudar-pasta").addEventListener("click", async () => {
+  try { await api("POST", "/api/v1/escolher-pasta", {}); carregarConfig(); } catch (e) { alert(e.message); }
+});
+document.getElementById("modelo").addEventListener("change", (ev) => api("PUT", "/api/v1/config", { modelo: ev.target.value }));
+const zona = document.getElementById("zona"), entrada = document.getElementById("arquivo");
+zona.addEventListener("click", () => entrada.click());
+zona.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); entrada.click(); } });
+entrada.addEventListener("change", () => { enviarArquivos([...entrada.files]); entrada.value = ""; });
+["dragenter", "dragover"].forEach(n => zona.addEventListener(n, (ev) => { ev.preventDefault(); zona.classList.add("ativa"); }));
+["dragleave", "drop"].forEach(n => zona.addEventListener(n, () => zona.classList.remove("ativa")));
+zona.addEventListener("drop", (ev) => { ev.preventDefault(); enviarArquivos([...ev.dataTransfer.files]); });
+window.addEventListener("dragover", (ev) => ev.preventDefault());
+window.addEventListener("drop", (ev) => { ev.preventDefault(); if (ev.target !== zona && !zona.contains(ev.target)) enviarArquivos([...ev.dataTransfer.files]); });
+document.getElementById("encerrar").addEventListener("click", async () => {
+  if (!confirm("Encerrar o OCR Local? Trabalhos em andamento serão interrompidos; o que já foi reconhecido fica guardado para continuar depois.")) return;
+  try { await api("POST", "/api/v1/encerrar", {}); } catch (e) {}
+  document.querySelector("main").replaceChildren(el("h1", {}, "OCR Local encerrado"), el("p", {}, "Pode fechar esta aba."));
+});
+carregarConfig().then(atualizar);
+setInterval(atualizar, 1000);
+setInterval(() => api("POST", "/api/v1/sinal", {}).catch(() => {}), 20000);
+</script>
+</body>
+</html>

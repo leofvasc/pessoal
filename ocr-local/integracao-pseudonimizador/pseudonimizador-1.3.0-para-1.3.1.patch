@@ -1,0 +1,778 @@
+diff -ruN a/src/pseudonimizador/classificacao_folhas.py b/src/pseudonimizador/classificacao_folhas.py
+--- a/src/pseudonimizador/classificacao_folhas.py	1970-01-01 00:00:00.000000000 +0000
++++ b/src/pseudonimizador/classificacao_folhas.py	2026-12-02 17:36:39.995850733 +0000
+@@ -0,0 +1,184 @@
++"""Classificação das folhas: quais precisam de OCR e em que região (itens 1, 2, 3 e 7).
++
++Só usa PyMuPDF, sem Tesseract, e roda em milésimos de segundo por folha. O mesmo arquivo pode ser copiado
++para o Pseudonimizador, que precisa da detecção leve para avisar "esta folha é imagem e não foi lida".
++
++Situações possíveis de uma folha:
++- "texto": tem texto próprio bom; não recebe OCR (inclusive PDFs que já passaram por OCR).
++- "digitalizada": a folha é uma imagem. O texto próprio que houver é só carimbo de margem (e-SAJ, PJe),
++  número de folha ou rodapé de assinatura. Foi o erro da 1.3.0: essas folhas contavam como "com texto".
++- "mista": texto digitado e imagens com texto (capturas de tela, documentos colados). Só as imagens
++  recebem OCR; o texto próprio fica como está.
++- "ilegivel": o texto próprio existe mas está embaralhado (fonte sem mapa de caracteres). A folha é
++  reconhecida pela imagem e o texto embaralhado é descartado na cópia.
++- "ocr_ruim": digitalizada com camada de OCR anterior invisível e de má qualidade; a camada é refeita.
++- "vazia": sem texto e sem imagem com conteúdo.
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++
++# Imagem com área menor que isso (fração da folha) é logotipo, brasão ou ícone: não recebe OCR
++AREA_MIN_IMAGEM = 0.04
++# Margem descartada na contagem do texto próprio sobre a imagem: carimbos, número de folha e rodapé de
++# assinatura ficam nela
++MARGEM = 0.10
++# Abaixo disso (caracteres horizontais no miolo da imagem), a imagem é tratada como "sem texto próprio"
++MIN_CARACTERES_MIOLO = 60
++# Fração da folha coberta por imagens a partir da qual a folha é "digitalizada" (e não "mista")
++COBERTURA_DIGITALIZADA = 0.60
++
++_FREQUENTES = frozenset("""de da do das dos em no na nos nas um uma uns umas para por pelo pela pelos pelas com
++sem que se não ao aos à às ou mas como mais foi ser são há seu sua seus suas este esta esse essa isso
++qual quando onde nº art lei sob sobre entre até após ante contra ele ela eles elas fls""".split())
++
++
++def qualidade_texto(linhas: list[str]) -> float:
++    """Proporção de palavras gramaticais frequentes do português (texto corrido: 0,2 a 0,4; texto embaralhado
++    ou lido na orientação errada: perto de zero). Mesmo critério da 1.3.0 do Pseudonimizador."""
++    palavras = [p.strip(".,;:!?()[]\"'«»“”-–—/").lower() for l in linhas for p in l.split()]
++    palavras = [p for p in palavras if len(p) >= 2]
++    if not palavras:
++        return 0.0
++    return sum(1 for p in palavras if p in _FREQUENTES) / len(palavras)
++
++
++_SIMBOLOS = frozenset("[]\\^`{}~¡¢£¤¥¦¨©¬®¯±²³´µ¶¸¹¼½¾¿×÷")
++
++
++def linha_ilegivel(linha: str) -> bool:
++    """Linha com codificação de fonte quebrada ("Xfe]]o VeTY]VT"). Mesmo critério da 1.3.0."""
++    if len(linha) < 15:
++        return False
++    visiveis = [c for c in linha if not c.isspace()]
++    if sum(c.isalpha() for c in visiveis) < 0.5 * len(visiveis):
++        return False
++    if qualidade_texto([linha]) >= 0.02:
++        return False
++    longas = [w for w in linha.split() if len(w) > 30 and w.isalpha()]
++    return sum(c in _SIMBOLOS for c in linha) / len(linha) > 0.04 or bool(longas)
++
++
++@dataclass
++class Folha:
++    indice: int                       # 0-based
++    situacao: str
++    # retângulos (x0, y0, x1, y1) no espaço NÃO GIRADO da página (o de get_text e get_image_info)
++    regioes: list[tuple] = field(default_factory=list)
++    caracteres_proprios: int = 0
++    cobertura_imagem: float = 0.0
++    motivo: str = ""
++
++    @property
++    def precisa_ocr(self) -> bool:
++        return self.situacao in ("digitalizada", "mista", "ilegivel", "ocr_ruim")
++
++
++def _cobertura(rects, area_pagina) -> float:
++    """Área da união dos retângulos (amostragem em grade 40x40), como fração da folha."""
++    if not rects:
++        return 0.0
++    x0 = min(r.x0 for r in rects); y0 = min(r.y0 for r in rects)
++    x1 = max(r.x1 for r in rects); y1 = max(r.y1 for r in rects)
++    n = 40
++    dentro = 0
++    for i in range(n):
++        x = x0 + (x1 - x0) * (i + 0.5) / n
++        for j in range(n):
++            y = y0 + (y1 - y0) * (j + 0.5) / n
++            if any(r.x0 <= x <= r.x1 and r.y0 <= y <= r.y1 for r in rects):
++                dentro += 1
++    return (dentro / (n * n)) * (x1 - x0) * (y1 - y0) / area_pagina
++
++
++def classificar(pagina) -> Folha:
++    import pymupdf
++    rect = pymupdf.Rect(pagina.rect * pagina.derotation_matrix).normalize()   # espaço não girado
++    area = abs(rect) or 1.0
++    dic = pagina.get_text("dict", flags=0)
++    linhas_h = []   # (bbox, texto) de todas as linhas, em qualquer direção (carimbos de margem ficam na margem)
++    total_chars = 0
++    for b in dic.get("blocks", []):
++        for l in b.get("lines", []):
++            t = "".join(s.get("text", "") for s in l.get("spans", []))
++            if not t.strip():
++                continue
++            total_chars += len(t.strip())
++            linhas_h.append((pymupdf.Rect(l["bbox"]), t))
++
++    # texto embaralhado: mesma regra da 1.3.0 (mais de 25% do texto em linhas ilegíveis)
++    if total_chars:
++        ruins = sum(len(t) for _, t in linhas_h if linha_ilegivel(t))
++        if ruins > 0.25 * total_chars:
++            return Folha(pagina.number, "ilegivel", [tuple(rect)], total_chars, 0.0,
++                         "texto próprio embaralhado (fonte sem mapa de caracteres)")
++
++    imagens = []
++    try:
++        for info in pagina.get_image_info():
++            r = pymupdf.Rect(info["bbox"]) & rect
++            if not r.is_empty and abs(r) / area >= AREA_MIN_IMAGEM:
++                imagens.append(r)
++    except Exception:
++        imagens = []
++    cobertura = _cobertura(imagens, area)
++
++    sem_texto_proprio = []
++    for r in imagens:
++        mx, my = r.width * MARGEM, r.height * MARGEM
++        miolo = pymupdf.Rect(r.x0 + mx, r.y0 + my, r.x1 - mx, r.y1 - my)
++        dentro = sum(len(t.strip()) for bb, t in linhas_h if miolo.contains(pymupdf.Point((bb.x0 + bb.x1) / 2,
++                                                                                         (bb.y0 + bb.y1) / 2)))
++        # imagem pequena (captura de tela colada) admite menos texto próprio por cima
++        limite = MIN_CARACTERES_MIOLO * min(1.0, abs(r) / area / 0.25)
++        if dentro < max(10, limite):
++            sem_texto_proprio.append(r)
++
++    # Folha digitalizada que já recebeu OCR de outro programa: se todo o texto próprio é invisível (modo 3) e
++    # de má qualidade, a camada antiga é descartada e a folha é reconhecida de novo. Texto visível nunca é
++    # descartado.
++    if not sem_texto_proprio and cobertura >= COBERTURA_DIGITALIZADA and total_chars >= 200:
++        try:
++            tracos = pagina.get_texttrace()
++            invisivel = bool(tracos) and all(t.get("type") == 3 for t in tracos)
++        except Exception:
++            invisivel = False
++        if invisivel and qualidade_texto([t for _, t in linhas_h]) < 0.04:
++            return Folha(pagina.number, "ocr_ruim", [tuple(r) for r in imagens], total_chars, cobertura,
++                         "camada de OCR anterior invisível e de má qualidade")
++
++    if sem_texto_proprio:
++        cob_ocr = _cobertura(sem_texto_proprio, area)
++        if cob_ocr >= COBERTURA_DIGITALIZADA:
++            motivo = ("imagem com carimbo, número de folha ou rodapé como único texto próprio"
++                      if total_chars else "imagem sem texto próprio")
++            return Folha(pagina.number, "digitalizada", [tuple(r) for r in sem_texto_proprio], total_chars,
++                         cobertura, motivo)
++        return Folha(pagina.number, "mista", [tuple(r) for r in sem_texto_proprio], total_chars, cobertura,
++                     "texto digitado com imagens sem texto próprio")
++
++    if total_chars < 20:
++        # folha sem texto e sem imagem grande: pode ser texto desenhado em curvas (vetor); só tem conteúdo se
++        # houver desenhos
++        try:
++            desenhos = len(pagina.get_drawings())
++        except Exception:
++            desenhos = 0
++        if desenhos > 50:
++            return Folha(pagina.number, "digitalizada", [tuple(rect)], total_chars, cobertura,
++                         "texto desenhado (vetor), sem texto selecionável")
++        return Folha(pagina.number, "vazia", [], total_chars, cobertura, "sem texto e sem imagem")
++    return Folha(pagina.number, "texto", [], total_chars, cobertura, "texto próprio")
++
++
++def classificar_documento(caminho: str, progresso=None) -> list[Folha]:
++    import pymupdf
++    folhas = []
++    with pymupdf.open(caminho) as doc:
++        total = doc.page_count
++        for i in range(total):
++            folhas.append(classificar(doc[i]))
++            if progresso and (i % 25 == 0 or i == total - 1):
++                progresso((i + 1) / total, f"Examinando a folha {i + 1} de {total}")
++    return folhas
+diff -ruN a/src/pseudonimizador/gui/janela.py b/src/pseudonimizador/gui/janela.py
+--- a/src/pseudonimizador/gui/janela.py	2026-12-02 17:36:39.991097646 +0000
++++ b/src/pseudonimizador/gui/janela.py	2026-12-02 17:36:39.994873172 +0000
+@@ -12,7 +12,7 @@
+                                QPlainTextEdit, QProgressBar, QRadioButton, QScrollArea, QSpinBox, QStackedWidget,
+                                QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
+ 
+-from .. import NOME_PROGRAMA, VERSAO, motor, ocr, relatorios, servicos
++from .. import NOME_PROGRAMA, VERSAO, motor, ocr, ocr_local, relatorios, servicos
+ from ..reinsercao import codigo_no_docx
+ from . import ajuda, voz
+ from .comum import (Contexto, DialogoAcesso, DialogoCodigo, DialogoRequisitos, Trabalho, abrir_arquivo,
+@@ -415,6 +415,12 @@
+             self.b_ocr.setObjectName("")
+         self.b_ocr.style().unpolish(self.b_ocr)
+         self.b_ocr.style().polish(self.b_ocr)
++        # item 19: conferência do PDF (formato do OCR Local, texto fora de ordem, folhas a conferir)
++        try:
++            for a in ocr_local.validar(caminho):
++                txt += "\n" + a
++        except Exception:  # noqa: BLE001
++            pass
+         estimativa = max(1, round(n * 0.04 / 60))
+         if n > motor.LIMITE_PAGINAS:
+             aviso(self, "PDF muito grande",
+@@ -435,6 +441,8 @@
+     def _aplicar_ocr(self):
+         if not self.caminho_pdf or (self.trabalho and self.trabalho.isRunning()):
+             return
++        if ocr_local.disponivel():
++            return self._aplicar_ocr_local()
+         if not ocr.disponivel():
+             aviso(self, "OCR", "Os arquivos do OCR não foram encontrados na pasta do programa. Reinstale o programa.",
+                   erro=True)
+@@ -464,6 +472,24 @@
+         self._iniciar(ocr.aplicar_ocr, (self.caminho_pdf, destino), {}, self.prog1, self.status1, self._ocr_pronto,
+                       [self.b_analisar, self.b_pdf, self.b_ocr])
+ 
++    def _aplicar_ocr_local(self):
++        """OCR pelo programa OCR Local (instalado à parte): mais rápido (vários núcleos), retoma de onde parou,
++        endireita folhas e entrega relatório por folha. O PDF original não é alterado."""
++        if not confirmar(self, "Aplicar OCR",
++                         "O OCR será feito pelo programa OCR Local, neste computador e sem internet. Ele examina "
++                         "todas as folhas, inclusive as que só têm o carimbo ou o número da folha como texto, e "
++                         "cria uma cópia com o texto reconhecido, que passará a ser o PDF escolhido.\n\nContinuar?"):
++            return
++        base, _ = os.path.splitext(self.caminho_pdf)
++        destino, _ = QFileDialog.getSaveFileName(self, "Salvar a cópia do PDF com OCR", base + "_OCR.pdf",
++                                                 "Arquivos PDF (*.pdf)")
++        if not destino:
++            return
++        if not destino.lower().endswith(".pdf"):
++            destino += ".pdf"
++        self._iniciar(ocr_local.aplicar_ocr, (self.caminho_pdf, destino), {}, self.prog1, self.status1,
++                      self._ocr_pronto, [self.b_analisar, self.b_pdf, self.b_ocr])
++
+     def _ocr_pronto(self, r):
+         if not r.get("destino"):
+             aviso(self, "OCR", "Nenhuma página precisou de OCR.")
+@@ -479,10 +505,19 @@
+                           f"{', '.join(map(str, r['sem_resultado'][:15]))}.")
+         if r["duvidosas"]:
+             partes.append(f"⚠ Reconhecimento de baixa qualidade, confira: {', '.join(map(str, r['duvidosas'][:15]))}.")
++        if r.get("ilegiveis"):
++            partes.append(f"⚠ Trechos não lidos (manuscrito, assinatura, carimbo ou cópia ruim): "
++                          f"{', '.join(map(str, r['ilegiveis'][:15]))}.")
++        if r.get("numeros"):
++            partes.append(f"⚠ Números que não fecham o dígito verificador (CPF, CNPJ, processo) ou chassi suspeito: "
++                          f"{', '.join(map(str, r['numeros'][:15]))}.")
++        if r.get("relatorio"):
++            partes.append(f"Relatório por folha: {os.path.basename(r['relatorio'])}.")
+         partes.append("O OCR pode errar letras e números; a revisão da lista é ainda mais importante.")
+         self.ctx.cofre.auditar("OCR", {"arquivo_original": os.path.basename(self.caminho_pdf),
+                                        "arquivo_ocr": os.path.basename(r["destino"]),
+-                                       "paginas_tratadas": len(r["tratadas"]), "duracao_s": round(r["duracao"])})
++                                       "paginas_tratadas": len(r["tratadas"]), "duracao_s": round(r["duracao"]),
++                                       "motor": r.get("motor", "interno")})
+         self._carregar_pdf(r["destino"], " ".join(partes))
+         self.statusBar().showMessage("✔ OCR concluído. O PDF com texto reconhecido foi escolhido.", 8000)
+ 
+diff -ruN a/src/pseudonimizador/motor.py b/src/pseudonimizador/motor.py
+--- a/src/pseudonimizador/motor.py	2026-12-02 17:36:39.991706839 +0000
++++ b/src/pseudonimizador/motor.py	2026-12-02 17:36:39.995227500 +0000
+@@ -90,6 +90,10 @@
+             raise ValueError(f"O PDF tem {total} páginas. O limite do programa é {LIMITE_PAGINAS}. "
+                              "Divida o arquivo em partes (veja a Ajuda, seção 'PDFs muito grandes').")
+         meta = dict(d.metadata or {})
++        # PDF vindo do OCR Local: o cofre identifica o documento pelo hash do ORIGINAL (sem OCR), para que
++        # reprocessar o original, com ou sem OCR, mantenha os mesmos marcadores
++        from .ocr_local import vinculo
++        sha_original = vinculo(d)
+         for i, pg in enumerate(d):
+             if cancelar and cancelar():
+                 raise Cancelado()
+@@ -103,7 +107,10 @@
+             paginas.append(t)
+             if progresso and (i % 20 == 0 or i == total - 1):
+                 progresso((i + 1) / total, f"Lendo página {i + 1} de {total}")
+-    return Documento(caminho, os.path.basename(caminho), sha256_arquivo(caminho), paginas, meta)
++    sha_arquivo = sha256_arquivo(caminho)
++    if sha_original and sha_original != sha_arquivo:
++        meta["_vinculo_ocr"] = {"sha256_original": sha_original, "sha256_arquivo": sha_arquivo}
++    return Documento(caminho, os.path.basename(caminho), sha_original or sha_arquivo, paginas, meta)
+ 
+ 
+ # símbolos que não aparecem em texto jurídico comum (§, º, ª, °, « » ficam de fora)
+@@ -222,7 +229,16 @@
+ 
+ 
+ def paginas_sem_texto(doc: Documento) -> list[int]:
+-    return [i + 1 for i, p in enumerate(doc.paginas) if len(p.strip()) < 20]
++    """Folhas que são imagem sem texto reconhecido, inclusive as que só têm o carimbo do e-SAJ, o número da
++    folha ou o rodapé de assinatura como texto (até a 1.3.0, essas contavam como "com texto")."""
++    try:
++        from .classificacao_folhas import classificar_documento
++        from .ocr_local import folhas_em_branco
++        brancas = folhas_em_branco(doc.caminho)
++        return [f.indice + 1 for f in classificar_documento(doc.caminho)
++                if f.situacao in ("digitalizada", "mista", "ocr_ruim") and f.indice + 1 not in brancas]
++    except Exception:  # noqa: BLE001
++        return [i + 1 for i, p in enumerate(doc.paginas) if len(p.strip()) < 20]
+ 
+ 
+ # ---------------------------------------------------------------------------
+diff -ruN a/src/pseudonimizador/ocr.py b/src/pseudonimizador/ocr.py
+--- a/src/pseudonimizador/ocr.py	2026-12-02 17:36:39.990954414 +0000
++++ b/src/pseudonimizador/ocr.py	2026-12-02 17:36:39.994465590 +0000
+@@ -55,26 +55,43 @@
+             indices = sorted({int(i * passo) for i in range(amostra)})
+         else:
+             indices = list(range(total))
+-        vazias = [i + 1 for i in indices if len(d[i].get_text("text").strip()) < MIN_CARACTERES]
++        from .classificacao_folhas import classificar
++        from .ocr_local import folhas_em_branco
++        brancas = folhas_em_branco(caminho)     # folhas que o OCR Local já examinou e achou em branco
++        vazias = [i + 1 for i in indices if i + 1 not in brancas
++                  and classificar(d[i]).situacao in ("digitalizada", "mista", "ocr_ruim")]
+     return vazias, len(indices), total
+ 
+ 
+ def _inserir_linha(pagina, texto: str, caixa, fonte) -> None:
+     """Grava uma palavra em texto invisível (render_mode=3) ocupando exatamente a caixa reconhecida, para que
+-    a busca, a seleção e as tarjas da saída em PDF coincidam com a imagem."""
++    a busca, a seleção e as tarjas da saída em PDF coincidam com a imagem.
++
++    Correção da 1.3.1: as caixas do OCR (get_textpage_ocr) já vêm no espaço da folha NÃO girada; a 1.3.0
++    aplicava a derotação de novo e, em folha com /Rotate (inclusive as endireitadas pelo próprio OCR), a
++    camada de texto ficava longe da imagem e as tarjas do PDF de saída não cobriam os dados."""
+     import pymupdf
+-    altura = caixa.y1 - caixa.y0
++    d = pagina.rotation % 360          # sentido da linha de base no espaço não girado (insert_text rotate)
++    x0, y0, x1, y1 = caixa
++    altura, largura = (y1 - y0, x1 - x0) if d in (0, 180) else (x1 - x0, y1 - y0)
++    if altura <= 0 or largura <= 0:
++        return
+     tam = max(1.0, altura * 0.85)
+     largura_natural = fonte.text_length(texto, fontsize=tam)
+     if largura_natural <= 0:
+         return
+-    escala = (caixa.x1 - caixa.x0) / largura_natural
+-    origem = pymupdf.Point(caixa.x0, caixa.y1 - altura * 0.2)
+-    # coordenadas do OCR estão no espaço visível da página; o desenho usa o espaço sem rotação
+-    origem_d = origem * pagina.derotation_matrix
+-    pagina.insert_text(origem_d, texto, fontsize=tam, fontname="helv", render_mode=3,
+-                       rotate=pagina.rotation,
+-                       morph=(origem_d, pymupdf.Matrix(escala, 1)))
++    escala = largura / largura_natural
++    desc = altura * 0.2
++    if d == 0:
++        origem, mat = pymupdf.Point(x0, y1 - desc), pymupdf.Matrix(escala, 0, 0, 1, 0, 0)
++    elif d == 180:
++        origem, mat = pymupdf.Point(x1, y0 + desc), pymupdf.Matrix(escala, 0, 0, 1, 0, 0)
++    elif d == 90:
++        origem, mat = pymupdf.Point(x1 - desc, y1), pymupdf.Matrix(1, 0, 0, escala, 0, 0)
++    else:
++        origem, mat = pymupdf.Point(x0 + desc, y0), pymupdf.Matrix(1, 0, 0, escala, 0, 0)
++    pagina.insert_text(origem, texto, fontsize=tam, fontname="helv", render_mode=3, rotate=d,
++                       morph=(origem, mat))
+ 
+ 
+ # Palavras gramaticais muito frequentes em qualquer texto em português. Em texto reconhecido de lado ou de
+@@ -128,7 +145,8 @@
+         if doc.needs_pass:
+             raise ValueError("O PDF está protegido por senha. Remova a proteção antes de usar o programa.")
+         total = doc.page_count
+-        alvo = [i for i in range(total) if len(doc[i].get_text("text").strip()) < MIN_CARACTERES]
++        from .classificacao_folhas import classificar
++        alvo = [i for i in range(total) if classificar(doc[i]).situacao == "digitalizada"]
+         if not alvo:
+             return {"destino": None, "tratadas": [], "sem_resultado": [], "giradas": [], "duvidosas": [],
+                     "total": total, "duracao": time.time() - t0}
+@@ -160,6 +178,12 @@
+             for _texto, palavras in linhas:
+                 for palavra, caixa in palavras:
+                     _inserir_linha(pagina, palavra, pymupdf.Rect(caixa), fonte)
++            if pagina.rotation:
++                # Folha exibida com /Rotate (inclusive a que acabou de ser endireitada): o texto invisível fica
++                # na vertical ou invertido no espaço da folha, e o PDF de saída punha as tarjas no lugar errado,
++                # deixando os dados visíveis na imagem (verificado em teste). Embutir a rotação no conteúdo
++                # deixa o texto horizontal no espaço da folha, com a mesma aparência.
++                pagina.remove_rotation()
+             if not linhas:
+                 sem_resultado.append(i + 1)
+             else:
+diff -ruN a/src/pseudonimizador/ocr_local.py b/src/pseudonimizador/ocr_local.py
+--- a/src/pseudonimizador/ocr_local.py	1970-01-01 00:00:00.000000000 +0000
++++ b/src/pseudonimizador/ocr_local.py	2026-12-02 17:36:39.994442865 +0000
+@@ -0,0 +1,194 @@
++"""Integração com o OCR Local (programa separado, instalado à parte).
++
++O que este módulo faz:
++- `disponivel()`: diz se o OCR Local está instalado ou em execução neste computador;
++- `aplicar_ocr()`: envia o PDF ao OCR Local pela API local e devolve um resumo no mesmo formato de
++  `ocr.aplicar_ocr` (a janela trata os dois do mesmo jeito);
++- `vinculo()`: lê o SHA-256 do PDF original gravado pelo OCR Local, para o cofre reconhecer o documento;
++- `validar()`: confere o PDF escolhido antes da análise (item 19 do caderno de requisitos) e devolve avisos.
++
++Se o OCR Local não estiver instalado, o Pseudonimizador continua usando o próprio OCR (ocr.py).
++"""
++
++from __future__ import annotations
++
++import json
++import re
++import time
++from pathlib import Path
++
++from .motor import Cancelado
++
++FORMATOS_ACEITOS = ("ocr-local/1",)
++CHAVE_FORMATO = "OCRLocal_Formato"
++CHAVE_SHA = "OCRLocal_SHA256Original"
++
++
++def disponivel() -> bool:
++    try:
++        from .ocr_local_cliente import instalado
++        return instalado()
++    except Exception:
++        return False
++
++
++def aplicar_ocr(origem: str, destino: str, progresso=None, cancelar=None) -> dict:
++    """Mesmo contrato de ocr.aplicar_ocr. O OCR Local grava ao lado do `destino` também o manifesto
++    (.ocr.json) e o relatório por folha (.relatorio.html)."""
++    from .ocr_local_cliente import Cancelado as CanceladoOCR
++    from .ocr_local_cliente import ClienteOCR, ErroOCR
++    t0 = time.time()
++    if progresso:
++        progresso(0.0, "Conectando ao OCR Local…")
++    try:
++        c = ClienteOCR.conectar()
++        destino_p = Path(destino)
++        t = c.enviar(origem, pasta_destino=str(destino_p.parent))
++        final = c.aguardar(t["id"], progresso=progresso, cancelar=cancelar)
++        manifesto = c.manifesto(t["id"])
++    except CanceladoOCR:
++        raise Cancelado() from None
++    except ErroOCR as e:
++        raise RuntimeError(f"OCR Local: {e}") from None
++    gerado = final["destino"]
++    # o OCR Local escolhe o nome <original>_OCR.pdf na pasta pedida; se o usuário escolheu outro nome, renomeia
++    if Path(gerado) != destino_p and not destino_p.exists():
++        try:
++            Path(gerado).replace(destino_p)
++            for suf in (".ocr.json", ".relatorio.html"):
++                antigo = Path(str(Path(gerado).with_suffix("")) + suf)
++                if antigo.exists():
++                    antigo.replace(Path(str(destino_p.with_suffix("")) + suf))
++            gerado = str(destino_p)
++        except OSError:
++            pass
++    r = manifesto.get("resumo", {})
++    folhas = manifesto.get("folhas", [])
++    return {
++        "destino": gerado,
++        "tratadas": [f["folha"] for f in folhas if f.get("ocr") == "feito"],
++        "sem_resultado": r.get("sem_resultado", []) + r.get("falhas", []),
++        "giradas": r.get("giradas", []),
++        "duvidosas": r.get("duvidosas", []),
++        "ilegiveis": r.get("com_trechos_ilegiveis", []),
++        "numeros": r.get("com_numeros_a_conferir", []),
++        "nota_media": r.get("nota_media"),
++        "relatorio": final.get("relatorio"),
++        "total": manifesto.get("original", {}).get("folhas", 0),
++        "duracao": time.time() - t0,
++        "motor": "OCR Local",
++    }
++
++
++def _info(doc) -> dict:
++    tipo, valor = doc.xref_get_key(-1, "Info")
++    if tipo != "xref":
++        return {}
++    xref = int(valor.split()[0])
++    r = {}
++    for chave in (CHAVE_FORMATO, CHAVE_SHA):
++        t, v = doc.xref_get_key(xref, chave)
++        if t == "string":
++            r[chave] = v
++    return r
++
++
++def vinculo(doc) -> str | None:
++    """SHA-256 do PDF original, se o arquivo veio do OCR Local (item 6). O cofre usa esse hash para que
++    reprocessar o original, com ou sem OCR, mantenha os mesmos marcadores."""
++    info = _info(doc)
++    sha = info.get(CHAVE_SHA, "")
++    if info.get(CHAVE_FORMATO) in FORMATOS_ACEITOS and re.fullmatch(r"[0-9a-f]{64}", sha):
++        return sha
++    return None
++
++
++def validar(caminho: str, amostra: int = 80) -> list[str]:
++    """Item 19: confere o PDF antes da análise. Devolve avisos para o usuário (lista vazia se nada a dizer).
++    Com `amostra`, examina só essa quantidade de folhas, distribuídas ao longo do arquivo (resposta rápida)."""
++    import pymupdf
++    from .classificacao_folhas import classificar
++    avisos = []
++    with pymupdf.open(caminho) as doc:
++        info = _info(doc)
++        formato = info.get(CHAVE_FORMATO)
++        if formato and formato not in FORMATOS_ACEITOS:
++            avisos.append(f"⚠ O PDF foi gerado por uma versão do OCR Local com formato {formato}, que esta versão "
++                          "do Pseudonimizador não conhece. Atualize o Pseudonimizador antes de continuar.")
++        sem_texto, fora_ordem = [], []
++        total = doc.page_count
++        indices = range(total)
++        if amostra and total > amostra:
++            indices = sorted({int(i * total / amostra) for i in range(amostra)})
++        for i in indices:
++            pagina = doc[i]
++            f = classificar(pagina)
++            if f.precisa_ocr:
++                sem_texto.append(pagina.number + 1)
++            elif f.situacao == "texto" and _ordem_suspeita(pagina):
++                fora_ordem.append(pagina.number + 1)
++    if formato:
++        brancas = folhas_em_branco(caminho)
++        sem_texto = [n for n in sem_texto if n not in brancas]
++    if sem_texto and not formato:
++        pass   # o aviso de folhas sem texto já é dado pela janela (ocr.paginas_sem_texto)
++    elif sem_texto:
++        avisos.append(f"⚠ {len(sem_texto)} folha(s) do PDF com OCR continuam sem texto reconhecido (por exemplo: "
++                      f"{_lista(sem_texto)}). O conteúdo delas não será analisado nem trocado. Confira o relatório do OCR.")
++    if fora_ordem:
++        avisos.append(f"⚠ O texto de {len(fora_ordem)} folha(s) parece estar fora de ordem (por exemplo: "
++                      f"{_lista(fora_ordem)}). Nomes divididos entre linhas podem não ser encontrados; confira "
++                      "essas folhas na revisão.")
++    if formato:
++        man = _manifesto(caminho)
++        if man is None:
++            avisos.append("ℹ O PDF veio do OCR Local, mas o arquivo .ocr.json com o relatório por folha não está "
++                          "na mesma pasta. A análise continua, sem a lista de folhas a conferir.")
++        else:
++            r = man.get("resumo", {})
++            conferir = sorted(set(r.get("duvidosas", [])) | set(r.get("com_trechos_ilegiveis", []))
++                              | set(r.get("com_numeros_a_conferir", [])) | set(r.get("sem_resultado", []))
++                              | set(r.get("falhas", [])))
++            if conferir:
++                avisos.append(f"⚠ O OCR Local indicou {len(conferir)} folha(s) a conferir: {_lista(conferir)}. Um nome "
++                              "ou número mal lido não é trocado. Compare essas folhas com a imagem na revisão.")
++    return avisos
++
++
++def folhas_em_branco(caminho: str) -> set[int]:
++    """Folhas que o OCR Local examinou e achou em branco (não são "folha sem texto" a avisar)."""
++    man = _manifesto(caminho)
++    if not man:
++        return set()
++    return {f["folha"] for f in man.get("folhas", []) if f.get("em_branco") or f.get("situacao") == "vazia"}
++
++
++def _manifesto(caminho: str) -> dict | None:
++    p = Path(str(Path(caminho).with_suffix("")) + ".ocr.json")
++    try:
++        return json.loads(p.read_text(encoding="utf-8"))
++    except Exception:
++        return None
++
++
++def _ordem_suspeita(pagina) -> bool:
++    """Texto fora de ordem: muitas voltas para cima entre linhas consecutivas de uma mesma coluna."""
++    linhas = []
++    for b in pagina.get_text("dict", flags=0).get("blocks", []):
++        for l in b.get("lines", []):
++            if abs(l.get("dir", (1, 0))[0]) > 0.9 and any(s.get("text", "").strip() for s in l.get("spans", [])):
++                linhas.append(l["bbox"])
++    if len(linhas) < 12:
++        return False
++    voltas = 0
++    for a, b in zip(linhas, linhas[1:]):
++        altura = max(1.0, a[3] - a[1])
++        mesma_coluna = not (b[0] > a[2] or b[2] < a[0])
++        if mesma_coluna and b[1] < a[1] - 2 * altura:
++            voltas += 1
++    return voltas / (len(linhas) - 1) > 0.25
++
++
++def _lista(nums: list[int], n: int = 12) -> str:
++    texto = ", ".join(map(str, nums[:n]))
++    return texto + ("…" if len(nums) > n else "")
+diff -ruN a/src/pseudonimizador/ocr_local_cliente.py b/src/pseudonimizador/ocr_local_cliente.py
+--- a/src/pseudonimizador/ocr_local_cliente.py	1970-01-01 00:00:00.000000000 +0000
++++ b/src/pseudonimizador/ocr_local_cliente.py	2026-12-02 17:36:39.995832413 +0000
+@@ -0,0 +1,184 @@
++"""Cliente da API do OCR Local. Só biblioteca padrão: pode ser copiado para outro programa (o
++Pseudonimizador usa uma cópia deste arquivo).
++
++Uso típico:
++    c = ClienteOCR.conectar()                   # localiza o servidor; se preciso, inicia o OCR Local
++    t = c.enviar(r"C:\\autos\\processo.pdf")     # o resultado vai para C:\\autos\\processo_OCR.pdf
++    final = c.aguardar(t["id"], progresso=lambda f, msg: print(f, msg))
++    manifesto = c.manifesto(t["id"])
++"""
++
++from __future__ import annotations
++
++import json
++import os
++import subprocess
++import sys
++import time
++import urllib.error
++import urllib.request
++from pathlib import Path
++
++FORMATOS_ACEITOS = ("ocr-local/1",)
++
++
++class ErroOCR(Exception):
++    pass
++
++
++class Cancelado(Exception):
++    pass
++
++
++def _pasta_dados() -> Path:
++    if os.environ.get("OCRLOCAL_DADOS"):
++        return Path(os.environ["OCRLOCAL_DADOS"])
++    if sys.platform == "win32":
++        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "OCRLocal"
++    return Path.home() / ".local" / "share" / "OCRLocal"
++
++
++def pasta_instalacao() -> Path | None:
++    """Pasta onde o OCR Local está instalado (registro do Windows, variável de ambiente ou local padrão)."""
++    candidatos = []
++    if os.environ.get("OCRLOCAL_PROGRAMA"):
++        candidatos.append(Path(os.environ["OCRLOCAL_PROGRAMA"]))
++    if sys.platform == "win32":
++        try:
++            import winreg
++            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\OCRLocal") as k:
++                candidatos.append(Path(winreg.QueryValueEx(k, "Pasta")[0]))
++        except Exception:
++            pass
++        candidatos.append(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "OCR Local")
++    for c in candidatos:
++        if (c / "src" / "ocrlocal").is_dir():
++            return c
++    return None
++
++
++def instalado() -> bool:
++    return pasta_instalacao() is not None or _ler_servidor() is not None
++
++
++def _ler_servidor() -> dict | None:
++    try:
++        return json.loads((_pasta_dados() / "servidor.json").read_text(encoding="utf-8"))
++    except Exception:
++        return None
++
++
++class ClienteOCR:
++    def __init__(self, url: str, chave: str):
++        self.url = url.rstrip("/")
++        self.chave = chave
++
++    # ------------------------------------------------------------------ conexão
++
++    @classmethod
++    def conectar(cls, iniciar: bool = True, espera: float = 40.0) -> "ClienteOCR":
++        """Conecta ao servidor em execução; se não houver, inicia o OCR Local em modo de serviço (sem abrir
++        janela) e espera ficar pronto."""
++        c = cls._existente()
++        if c:
++            return c
++        if not iniciar:
++            raise ErroOCR("O OCR Local não está em execução.")
++        pasta = pasta_instalacao()
++        if not pasta:
++            raise ErroOCR("O OCR Local não está instalado neste computador.")
++        exe = pasta / "python" / ("pythonw.exe" if sys.platform == "win32" else "python")
++        if not exe.exists():
++            exe = Path(sys.executable)
++        opcoes = {}
++        if sys.platform == "win32":
++            opcoes["creationflags"] = 0x08000000 | 0x00000200   # sem console, novo grupo de processos
++        subprocess.Popen([str(exe), "-m", "ocrlocal", "--servico"], cwd=str(pasta), stdin=subprocess.DEVNULL,
++                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **opcoes)
++        limite = time.time() + espera
++        while time.time() < limite:
++            time.sleep(0.5)
++            c = cls._existente()
++            if c:
++                return c
++        raise ErroOCR("O OCR Local não respondeu. Abra o programa pelo atalho e tente de novo.")
++
++    @classmethod
++    def _existente(cls) -> "ClienteOCR | None":
++        dados = _ler_servidor()
++        if not dados:
++            return None
++        c = cls(dados["url"], dados["chave"])
++        try:
++            s = c.saude()
++        except Exception:
++            return None
++        if s.get("formato") not in FORMATOS_ACEITOS:
++            raise ErroOCR(f"Versão do OCR Local incompatível (formato {s.get('formato')}). Atualize os programas.")
++        return c
++
++    # ------------------------------------------------------------------ chamadas
++
++    def _pedido(self, metodo: str, caminho: str, dados=None, tipo="application/json", bruto=False, tempo=30):
++        corpo = None
++        if dados is not None:
++            corpo = dados if isinstance(dados, bytes) else json.dumps(dados).encode("utf-8")
++        req = urllib.request.Request(self.url + caminho, data=corpo, method=metodo)
++        req.add_header("Authorization", f"Bearer {self.chave}")
++        if corpo is not None:
++            req.add_header("Content-Type", tipo)
++        # o servidor é local: nunca passar por proxy
++        abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
++        try:
++            with abridor.open(req, timeout=tempo) as r:
++                conteudo = r.read()
++        except urllib.error.HTTPError as e:
++            try:
++                msg = json.loads(e.read().decode("utf-8")).get("erro")
++            except Exception:
++                msg = None
++            raise ErroOCR(msg or f"Erro {e.code} do OCR Local.") from None
++        except urllib.error.URLError as e:
++            raise ErroOCR("Não foi possível falar com o OCR Local.") from e
++        return conteudo if bruto else json.loads(conteudo.decode("utf-8"))
++
++    def saude(self) -> dict:
++        return self._pedido("GET", "/api/v1/saude", tempo=3)
++
++    def enviar(self, caminho: str, pasta_destino: str | None = None, modelo: str | None = None) -> dict:
++        d = {"caminho": os.path.abspath(caminho)}
++        if pasta_destino:
++            d["pasta_destino"] = pasta_destino
++        if modelo:
++            d["modelo"] = modelo
++        return self._pedido("POST", "/api/v1/trabalhos", d)
++
++    def estado(self, id_: str) -> dict:
++        return self._pedido("GET", f"/api/v1/trabalhos/{id_}")
++
++    def cancelar(self, id_: str) -> dict:
++        return self._pedido("POST", f"/api/v1/trabalhos/{id_}/cancelar", {})
++
++    def manifesto(self, id_: str) -> dict:
++        return self._pedido("GET", f"/api/v1/trabalhos/{id_}/manifesto", tempo=120)
++
++    def aguardar(self, id_: str, progresso=None, cancelar=None, intervalo: float = 0.7) -> dict:
++        """Acompanha o trabalho até o fim. `progresso(fração, mensagem)`; `cancelar()` -> bool."""
++        while True:
++            t = self.estado(id_)
++            if progresso:
++                msg = t.get("etapa", "")
++                if t.get("restante_s"):
++                    m = max(1, round(t["restante_s"] / 60))
++                    msg += f" (cerca de {m} min restante{'s' if m > 1 else ''})"
++                progresso(float(t.get("progresso", 0.0)), msg)
++            if t["estado"] in ("concluido", "reaproveitado"):
++                return t
++            if t["estado"] == "erro":
++                raise ErroOCR(t.get("erro") or "O OCR Local não conseguiu concluir.")
++            if t["estado"] == "cancelado":
++                raise Cancelado()
++            if cancelar and cancelar():
++                self.cancelar(id_)
++                raise Cancelado()
++            time.sleep(intervalo)

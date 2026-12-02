@@ -1,0 +1,26 @@
+COMPONENTES DE TERCEIROS INCLUÍDOS NO INSTALADOR
+
+Componente                        Licença
+--------------------------------  ---------------------------------------------------------------
+Python 3.12.10 (embutido)         Python Software Foundation License 2.0 (pacote oficial da PSF
+                                  distribuído pelo NuGet; texto em python\LICENSE.txt)
+PyMuPDF 1.26.7 / MuPDF            GNU AGPL 3.0 (ou licença comercial Artifex)
+tesserocr 2.13.0                  MIT
+  Tesseract OCR 5.5               Apache-2.0
+  Leptonica 1.87                  BSD-2-Clause
+  bibliotecas de imagem e apoio   libjpeg-turbo, libpng, libtiff, libwebp, giflib, zlib, zstd, lerc,
+  incluídas no tesserocr          ICU, libarchive, libcurl, OpenSSL, libxml2, iconv e outras, cada uma
+                                  com a própria licença permissiva; textos integrais em
+                                  python\Lib\site-packages\tesserocr-2.13.0.dist-info\licenses
+Dados de idioma do Tesseract      Apache-2.0 (tessdata\por.traineddata e tessdata\osd.traineddata do
+                                  repositório tesseract-ocr/tessdata_best; tessdata\por_fast.traineddata
+                                  do repositório tesseract-ocr/tessdata_fast; texto em tessdata\LICENSE)
+Runtime Microsoft Visual C++      Redistribuível conforme os termos da Microsoft (fornecido pelo Python e
+                                  pelo tesserocr)
+
+Observações
+- O programa não abre conexões com a internet. O servidor da janela escuta apenas no endereço local do
+  próprio computador (127.0.0.1) e não aceita conexões de outras máquinas. Algumas bibliotecas incluídas
+  pelo tesserocr (libcurl, OpenSSL) são dependências do Tesseract e não são usadas pelo OCR Local.
+- Os textos integrais das licenças estão nas pastas "*.dist-info" de cada biblioteca, em
+  python\Lib\site-packages, e nos arquivos LICENSE das pastas python e tessdata.

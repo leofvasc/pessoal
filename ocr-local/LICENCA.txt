@@ -1,0 +1,31 @@
+OCR LOCAL — AUTORIA E LICENÇA
+
+Autor: Leonardo Fontes Vasconcelos.
+
+1. Código próprio
+O código-fonte próprio deste programa (pasta "src/ocrlocal") é dedicado ao domínio público por meio da
+Creative Commons CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/deed.pt_BR).
+Qualquer pessoa pode copiar, modificar, distribuir e usar o código, inclusive para fins comerciais, sem
+pedir autorização.
+
+A dedicação não alcança os direitos que a lei brasileira declara irrenunciáveis. Nos termos do art. 2º,
+§ 1º, da Lei nº 9.609/1998, o autor conserva, a qualquer tempo, o direito de reivindicar a paternidade do
+programa e o direito de se opor a alterações não autorizadas que impliquem deformação, mutilação ou outra
+modificação do programa que prejudiquem a sua honra ou a sua reputação. Versões modificadas devem deixar
+claro que foram alteradas por terceiros.
+
+2. Componentes de terceiros
+O pacote instalável inclui componentes de terceiros, que mantêm as próprias licenças (lista no arquivo
+AVISOS.txt). Destacam-se:
+- PyMuPDF / MuPDF (Artifex): GNU AGPL 3.0. A distribuição do pacote com o PyMuPDF exige que o código-fonte
+  correspondente fique disponível a quem recebe o programa. O código-fonte do OCR Local acompanha a
+  distribuição; o do PyMuPDF está em https://github.com/pymupdf/PyMuPDF.
+- Tesseract OCR (Apache-2.0) e Leptonica (licença BSD de 2 cláusulas), distribuídos dentro do tesserocr
+  (MIT), com as bibliotecas de que dependem, cujas licenças estão na pasta
+  python\Lib\site-packages\tesserocr-2.13.0.dist-info\licenses.
+- Arquivos de idioma do Tesseract (tessdata_best e tessdata_fast): Apache-2.0.
+
+3. Ausência de garantia
+O programa é fornecido "no estado em que se encontra", sem garantia de qualquer espécie. O reconhecimento
+óptico de caracteres não é infalível: nomes e números podem ser lidos com erro, e a conferência humana das
+folhas indicadas no relatório é sempre necessária antes de pseudonimizar o documento.

@@ -1,0 +1,7 @@
+# Python 3.12 (Windows 64 bits). Versões usadas no instalador 1.0.0.
+pymupdf==1.26.7
+tesserocr==2.13.0
+# Arquivos de idioma (pasta "tessdata"), repositórios tesseract-ocr, licença Apache-2.0:
+#   por.traineddata       <- https://github.com/tesseract-ocr/tessdata_best (por.traineddata)
+#   por_fast.traineddata  <- https://github.com/tesseract-ocr/tessdata_fast (por.traineddata)
+#   osd.traineddata       <- https://github.com/tesseract-ocr/tessdata_best (osd.traineddata)

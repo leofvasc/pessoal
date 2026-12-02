@@ -1,0 +1,58 @@
+OCR LOCAL 1.0.0
+Autor: Leonardo Fontes Vasconcelos
+
+O que é
+Programa para Windows 10/11 (64 bits) que reconhece o texto de PDFs digitalizados neste computador, sem
+internet, e entrega uma cópia do PDF com o texto reconhecido, pronta para o Pseudonimizador de PDF. O PDF
+original nunca é alterado.
+
+Como usar
+1. Abra o "OCR Local" pelo atalho no menu Iniciar ou na área de trabalho. A janela abre no navegador.
+2. Clique em "Escolher PDF…" (o resultado fica na mesma pasta do original) ou arraste o PDF para a janela
+   (o resultado fica na pasta indicada na janela, por padrão Documentos\OCR Local).
+3. Acompanhe o andamento. Ao final, o programa grava, ao lado do resultado:
+   - <nome>_OCR.pdf            a cópia com o texto reconhecido (é este que vai para o Pseudonimizador);
+   - <nome>_OCR.relatorio.html a lista das folhas a conferir (sem nenhum texto do documento);
+   - <nome>_OCR.ocr.json       o manifesto, com a posição e a confiança de cada palavra (usado pelo
+                               Pseudonimizador; contém o texto reconhecido).
+4. Confira as folhas indicadas no relatório antes de pseudonimizar: um nome ou número mal lido não é
+   encontrado pelo Pseudonimizador e fica sem troca.
+
+Fechar a aba do navegador não interrompe o reconhecimento. Para encerrar o programa, use o botão
+"Encerrar o OCR Local". Sem janela aberta e sem trabalho em andamento, ele se encerra sozinho após 15 minutos.
+
+O que o programa faz em cada folha
+- Folha com texto próprio bom: fica como está.
+- Folha digitalizada, inclusive a que só tem como texto o carimbo do e-SAJ, o número da folha ou o rodapé de
+  assinatura do PJe: recebe OCR. O carimbo e o rodapé próprios são mantidos e não são gravados duas vezes.
+- Folha com texto digitado e imagens coladas (capturas de tela): só as imagens recebem OCR.
+- Folha com texto embaralhado (fonte sem mapa de caracteres): é lida pela imagem e o texto embaralhado é
+  descartado na cópia.
+- Folha digitalizada com OCR anterior ruim (feito por outro programa): a camada antiga é trocada.
+- Folha de lado ou de cabeça para baixo: é endireitada na cópia.
+- CPF, CNPJ e número de processo são conferidos pelo dígito verificador; chassi, pelo formato. O que não
+  fecha é indicado no relatório.
+- Manuscritos, assinaturas e trechos ilegíveis não viram texto inventado: ficam de fora e são indicados.
+
+Interrompeu no meio?
+Se o programa for encerrado ou o computador desligar no meio, envie o mesmo PDF de novo: o reconhecimento
+continua de onde parou. Se o mesmo PDF for enviado depois de concluído, o resultado anterior é reaproveitado.
+
+Privacidade
+Tudo acontece neste computador. Nenhum conteúdo do documento é gravado fora da pasta de destino: o arquivo
+de retomada (<nome>_OCR.parcial.jsonl, oculto) fica ao lado do resultado e é apagado ao final. A pasta
+%LOCALAPPDATA%\OCRLocal guarda só preferências, o endereço do servidor local e um registro técnico de
+erros sem nomes de arquivo nem texto.
+
+Uso com o Pseudonimizador
+- Sem integração: abra no Pseudonimizador o arquivo <nome>_OCR.pdf.
+- Com a integração (Pseudonimizador 1.3.1 ou posterior): o botão "Aplicar OCR…" do Pseudonimizador usa o
+  OCR Local automaticamente, se ele estiver instalado.
+
+Linha de comando (uso avançado)
+  "%LOCALAPPDATA%\Programs\OCR Local\python\python.exe" -m ocrlocal processar "C:\pasta\arquivo.pdf"
+Opções: --pasta <pasta de saída>, --modelo rapido, --processos <n>.
+
+Requisitos
+Windows 10 ou 11, 64 bits, 8 GB de memória (funciona com 4 GB, com um processo por vez), cerca de 250 MB
+livres em disco para o programa. Um navegador atualizado (Edge, Chrome ou Firefox).
