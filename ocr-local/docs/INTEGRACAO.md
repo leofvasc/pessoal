@@ -17,6 +17,21 @@ envia o caminho do PDF ao OCR Local, acompanha o progresso na própria janela do
 manifesto e carrega a cópia. Se o OCR Local não estiver rodando, o Pseudonimizador o inicia sem abrir janela.
 Se não estiver instalado, o Pseudonimizador usa o próprio OCR, como antes.
 
+### Botão "Abrir no Pseudonimizador" (desde a 1.0.3)
+
+A janela do OCR Local mostra esse botão quando encontra o Pseudonimizador (chave
+`HKCU\Software\Pseudonimizador`, valor `Pasta`) e o executa assim:
+
+```
+"<Pasta>\python\pythonw.exe" -m pseudonimizador "<caminho do _OCR.pdf>"
+```
+
+O Pseudonimizador precisa aceitar esse argumento: carregar o PDF depois do desbloqueio do cofre e, se já
+estiver aberto, receber o caminho na janela existente (por exemplo, com `QLocalServer`/`QLocalSocket`), em vez
+de só avisar que o programa já está aberto. Até a versão que fizer isso (prevista como 1.3.1, conferida pelo
+`DisplayVersion` do desinstalador), o botão abre o Pseudonimizador e a janela do OCR Local diz qual arquivo
+escolher.
+
 ## 2. Arquivos de saída
 
 Para um original `X.pdf`, o OCR Local grava na pasta de destino (por padrão, a do original):

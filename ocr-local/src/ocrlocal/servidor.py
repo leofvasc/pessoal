@@ -223,6 +223,8 @@ class Manipulador(BaseHTTPRequestHandler):
             cfg = dict(self.app.config)
             cfg["processos_efetivos"] = numero_processos(cfg.get("processos"))
             cfg["windows"] = sys.platform == "win32"
+            from .integracao import situacao
+            cfg["pseudonimizador"] = situacao()
             return self._json(cfg)
         if caminho == "/api/v1/trabalhos":
             return self._json({"trabalhos": [t.publico() for t in self.app.fila.listar()]})
@@ -321,6 +323,14 @@ class Manipulador(BaseHTTPRequestHandler):
                     t.cancelar()
                     return self._json(t.publico())
                 alvo = self._ler_json().get("alvo")
+                if alvo == "pseudonimizador":
+                    if t.estado not in ("concluido", "reaproveitado") or not t.destino or not os.path.exists(t.destino):
+                        return self._erro(409, "O PDF com OCR ainda não está pronto.")
+                    from .integracao import abrir
+                    try:
+                        return self._json(abrir(t.destino))
+                    except FileNotFoundError as e:
+                        return self._erro(404, str(e))
                 arq = {"pdf": t.destino, "relatorio": t.relatorio,
                        "pasta": os.path.dirname(t.destino) if t.destino else None}.get(alvo)
                 if not arq or not os.path.exists(arq):

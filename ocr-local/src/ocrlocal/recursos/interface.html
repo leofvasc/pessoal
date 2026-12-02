@@ -186,7 +186,13 @@ function desenhar(lista) {
       acoes.append(el("button", { type: "button", "data-chave": "c" + t.id, onclick: () => api("POST", "/api/v1/trabalhos/" + t.id + "/cancelar", {}).catch(alert) }, "Cancelar"));
     } else {
       if (t.destino && ["concluido", "reaproveitado"].includes(t.estado)) {
-        acoes.append(el("button", { type: "button", class: "principal", "data-chave": "p" + t.id, onclick: () => abrir(t.id, "pdf") }, "Abrir PDF"));
+        const ps = config.pseudonimizador || {};
+        if (ps.instalado) {
+          acoes.append(el("button", { type: "button", class: "principal", "data-chave": "z" + t.id, onclick: () => abrirNoPseudo(t) }, "Abrir no Pseudonimizador"));
+          acoes.append(el("button", { type: "button", "data-chave": "p" + t.id, onclick: () => abrir(t.id, "pdf") }, "Abrir PDF"));
+        } else {
+          acoes.append(el("button", { type: "button", class: "principal", "data-chave": "p" + t.id, onclick: () => abrir(t.id, "pdf") }, "Abrir PDF"));
+        }
         acoes.append(el("button", { type: "button", "data-chave": "d" + t.id, onclick: () => abrir(t.id, "pasta") }, "Abrir pasta"));
         if (t.relatorio) acoes.append(el("button", { type: "button", "data-chave": "r" + t.id, onclick: () => abrir(t.id, "relatorio") }, "Ver relatório"));
       }
@@ -197,6 +203,18 @@ function desenhar(lista) {
     ul.append(li);
   }
   if (focoId) { const f = ul.querySelector('[data-chave="' + focoId + '"]'); if (f) f.focus(); }
+}
+async function abrirNoPseudo(t) {
+  try {
+    const r = await api("POST", "/api/v1/trabalhos/" + t.id + "/abrir", { alvo: "pseudonimizador" });
+    if (r.recebe_arquivo) {
+      anunciar("Abrindo no Pseudonimizador.");
+    } else {
+      alert("O Pseudonimizador está abrindo. A versão instalada (" + (r.versao || "anterior à 1.3.1") +
+        ") ainda não recebe o arquivo automaticamente.\n\nNa aba 1, clique em Escolher PDF e selecione:\n" + t.destino +
+        "\n\nSe o Pseudonimizador já estava aberto, ele avisará isso; use a janela que já está aberta.");
+    }
+  } catch (e) { alert(e.message); }
 }
 async function abrir(id, alvo) { try { await api("POST", "/api/v1/trabalhos/" + id + "/abrir", { alvo }); } catch (e) { alert(e.message); } }
 async function atualizar() {

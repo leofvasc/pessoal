@@ -6,7 +6,7 @@ direitos de paternidade e integridade previstos no art. 2º, § 1º, da Lei nº 
 """
 
 NOME_PROGRAMA = "OCR Local"
-VERSAO = "1.0.2"
+VERSAO = "1.0.3"
 AUTOR = "Leonardo Fontes Vasconcelos"
 # Versão do formato do manifesto (arquivo .ocr.json) e da API. Muda só quando um campo existente muda de
 # sentido ou deixa de existir; campos novos não mudam a versão.

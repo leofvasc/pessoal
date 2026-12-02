@@ -1,4 +1,4 @@
-OCR LOCAL 1.0.2
+OCR LOCAL 1.0.3
 Autor: Leonardo Fontes Vasconcelos
 
 O que é
@@ -52,7 +52,10 @@ de retomada (<nome>_OCR.parcial.jsonl, oculto) fica ao lado do resultado e é ap
 erros sem nomes de arquivo nem texto.
 
 Uso com o Pseudonimizador
-- Sem integração: abra no Pseudonimizador o arquivo <nome>_OCR.pdf.
+- Se o Pseudonimizador estiver instalado, cada resultado concluído tem o botão "Abrir no Pseudonimizador".
+  A partir da versão 1.3.1 do Pseudonimizador, o PDF chega carregado; nas versões anteriores, o programa abre
+  e você escolhe o arquivo <nome>_OCR.pdf (a janela informa o caminho).
+- Sem o botão: abra no Pseudonimizador o arquivo <nome>_OCR.pdf.
 - Com a integração (Pseudonimizador 1.3.1 ou posterior): o botão "Aplicar OCR…" do Pseudonimizador usa o
   OCR Local automaticamente, se ele estiver instalado.
 
