@@ -1,4 +1,4 @@
-OCR LOCAL 1.0.1
+OCR LOCAL 1.0.2
 Autor: Leonardo Fontes Vasconcelos
 
 O que é
@@ -34,6 +34,13 @@ O que o programa faz em cada folha
   fecha é indicado no relatório.
 - Manuscritos, assinaturas e trechos ilegíveis não viram texto inventado: ficam de fora e são indicados.
 
+Modos de reconhecimento
+- Preciso: modelo maior do Tesseract. Recomendado para cópias ruins.
+- Rápido: modelo menor, cerca de 2 vezes mais rápido.
+- Expresso: modelo menor, uma só leitura em resolução menor, sem endireitar folhas de lado ou de cabeça para
+  baixo e sem reler margens e números. É o mais rápido; folhas tortas saem mal lidas e aparecem no relatório
+  como duvidosas.
+
 Interrompeu no meio?
 Se o programa for encerrado ou o computador desligar no meio, envie o mesmo PDF de novo: o reconhecimento
 continua de onde parou. Se o mesmo PDF for enviado depois de concluído, o resultado anterior é reaproveitado.
@@ -51,7 +58,7 @@ Uso com o Pseudonimizador
 
 Linha de comando (uso avançado)
   "%LOCALAPPDATA%\Programs\OCR Local\python\python.exe" -m ocrlocal processar "C:\pasta\arquivo.pdf"
-Opções: --pasta <pasta de saída>, --modelo rapido, --processos <n>.
+Opções: --pasta <pasta de saída>, --modelo rapido (ou expresso), --processos <n>.
 
 Requisitos
 Windows 10 ou 11, 64 bits, 8 GB de memória (funciona com 4 GB, com um processo por vez), cerca de 250 MB

@@ -131,7 +131,7 @@ class Servidor:
 
     def novo_trabalho(self, origem: str, pasta_destino: str | None, modelo: str | None, nome: str = "",
                       temporario: str | None = None) -> Trabalho:
-        modelo = modelo if modelo in ("preciso", "rapido") else self.config.get("modelo", "preciso")
+        modelo = modelo if modelo in ("preciso", "rapido", "expresso") else self.config.get("modelo", "preciso")
         t = Trabalho(origem=origem, pasta_destino=pasta_destino, modelo=modelo, nome_exibicao=nome,
                      temporario=temporario, processos=self.config.get("processos"))
         return self.fila.adicionar(t)
@@ -342,7 +342,7 @@ class Manipulador(BaseHTTPRequestHandler):
             return self._erro(404, "Endereço desconhecido.")
         novo = self._ler_json()
         cfg = self.app.config
-        if novo.get("modelo") in ("preciso", "rapido"):
+        if novo.get("modelo") in ("preciso", "rapido", "expresso"):
             cfg["modelo"] = novo["modelo"]
         if "processos" in novo:
             p = novo["processos"]

@@ -2,7 +2,7 @@
 
     pythonw -m ocrlocal                 abre a janela no navegador (inicia o servidor se preciso)
     pythonw -m ocrlocal --servico       só o servidor, sem janela (usado pelo Pseudonimizador)
-    python  -m ocrlocal processar ARQUIVO.pdf [--pasta PASTA] [--modelo rapido] [--processos N]
+    python  -m ocrlocal processar ARQUIVO.pdf [--pasta PASTA] [--modelo rapido|expresso] [--processos N]
                                         reconhece pela linha de comando, sem servidor
 """
 
@@ -81,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("processar", help="reconhece um PDF pela linha de comando")
     p.add_argument("arquivo")
     p.add_argument("--pasta", default=None, help="pasta de saída (padrão: a do original)")
-    p.add_argument("--modelo", choices=("preciso", "rapido"), default="preciso")
+    p.add_argument("--modelo", choices=("preciso", "rapido", "expresso"), default="preciso")
     p.add_argument("--processos", type=int, default=None)
     args = ap.parse_args(argv)
 

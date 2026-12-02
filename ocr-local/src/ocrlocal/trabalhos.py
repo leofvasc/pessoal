@@ -88,13 +88,13 @@ def numero_processos(pedido: int | None = None) -> int:
 
 # --------------------------------------------------------------------------- processo auxiliar
 
-def _laco_auxiliar(conexao, caminho: str, tessdata: str, idioma: str) -> None:
+def _laco_auxiliar(conexao, caminho: str, tessdata: str, idioma: str, expresso: bool = False) -> None:
     """Corre dentro de cada processo auxiliar: abre o PDF uma vez e reconhece as folhas que receber."""
     os.environ["OMP_THREAD_LIMIT"] = "1"
     try:
         import pymupdf
         from .reconhecimento import Reconhecedor
-        rec = Reconhecedor(tessdata, idioma)
+        rec = Reconhecedor(tessdata, idioma, expresso)
         doc = pymupdf.open(caminho)
     except BaseException as e:  # noqa: BLE001
         registrar_erro("auxiliar:inicio", e)
@@ -124,9 +124,10 @@ def _laco_auxiliar(conexao, caminho: str, tessdata: str, idioma: str) -> None:
 
 
 class _Vaga:
-    def __init__(self, ctx, caminho, tessdata, idioma):
+    def __init__(self, ctx, caminho, tessdata, idioma, expresso=False):
         self.pai, filho = ctx.Pipe()
-        self.proc = ctx.Process(target=_laco_auxiliar, args=(filho, caminho, tessdata, idioma), daemon=True)
+        self.proc = ctx.Process(target=_laco_auxiliar, args=(filho, caminho, tessdata, idioma, expresso),
+                                daemon=True)
         self.proc.start()
         filho.close()
         self.tarefa = None      # (Folha, dpi, tentativa)
@@ -153,9 +154,9 @@ class Grupo:
     """Processos auxiliares com limite de tempo por folha. Uma folha que trava ou derruba o processo não
     trava o trabalho: o processo é substituído e a folha é tentada de novo, em resolução menor."""
 
-    def __init__(self, caminho: str, tessdata: str, idioma: str, n: int):
+    def __init__(self, caminho: str, tessdata: str, idioma: str, n: int, expresso: bool = False):
         self.ctx = mp.get_context("spawn")
-        self.args = (caminho, tessdata, idioma)
+        self.args = (caminho, tessdata, idioma, expresso)
         self.vagas = [_Vaga(self.ctx, *self.args) for _ in range(n)]
 
     def executar(self, folhas: list[Folha], ao_resultado, cancelado) -> None:
@@ -492,7 +493,7 @@ class Trabalho:
                 self.restante_s = round(ritmo * (len(faltam) - feitas_agora[0]))
                 self.etapa = f"Reconhecendo o texto: folha {self.folhas_feitas} de {total}"
 
-        grupo = Grupo(origem, tess, idioma, n)
+        grupo = Grupo(origem, tess, idioma, n, expresso=self.modelo == "expresso")
         try:
             grupo.executar(faltam, ao_resultado, self._cancelar.is_set)
         finally:

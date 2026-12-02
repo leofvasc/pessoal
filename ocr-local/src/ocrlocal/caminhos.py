@@ -57,6 +57,8 @@ MODELOS = {
     # tessdata_fast (rede menor, cerca de 3 vezes mais rápido, erra mais em cópias ruins).
     "preciso": "por",
     "rapido": "por_fast",
+    # "expresso": modelo rápido, uma leitura a 200 dpi, sem procurar a orientação nem reler margens e números
+    "expresso": "por_fast",
 }
 
 

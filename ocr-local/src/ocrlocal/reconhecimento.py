@@ -22,6 +22,7 @@ from .classificacao import Folha, qualidade_texto
 DPI = 300
 DPI_OSD = 150
 DPI_NUMERO = 400
+DPI_EXPRESSO = 200
 MAX_PIXELS = 40_000_000          # acima disso a resolução é reduzida (folhas A2, plantas)
 CONF_DESCARTE = 40               # abaixo disso a palavra não é gravada (manuscrito, assinatura, ruído)
 CONF_BAIXA = 65                  # entre os dois limites a palavra é gravada e sinalizada
@@ -31,17 +32,21 @@ MARGEM_FAIXA = 0.11              # largura das faixas de margem examinadas à pr
 class Reconhecedor:
     """Mantém as instâncias do Tesseract carregadas (carregar o modelo leva cerca de 0,3 s)."""
 
-    def __init__(self, tessdata: str, idioma: str = "por"):
+    def __init__(self, tessdata: str, idioma: str = "por", expresso: bool = False):
+        """`expresso`: modo mais rápido. Lê uma vez, a 200 dpi, sem procurar a orientação da folha, sem reler
+        margens e sem reler números em resolução maior. Folhas de lado ou invertidas saem com leitura ruim e
+        aparecem no relatório como duvidosas."""
         from tesserocr import OEM, PSM, PyTessBaseAPI
         self.tessdata = tessdata
         self.idioma = idioma
+        self.expresso = expresso
         self.dpi = DPI
         self.api = PyTessBaseAPI(path=tessdata, lang=idioma, psm=PSM.AUTO, oem=OEM.LSTM_ONLY)
         self.api_bloco = PyTessBaseAPI(path=tessdata, lang=idioma, psm=PSM.SINGLE_BLOCK, oem=OEM.LSTM_ONLY)
         self.api_linha = PyTessBaseAPI(path=tessdata, lang=idioma, psm=PSM.SINGLE_LINE, oem=OEM.LSTM_ONLY)
         self.api_linha.SetVariable("tessedit_char_whitelist", "0123456789.-/,")
         try:
-            self.api_osd = PyTessBaseAPI(path=tessdata, lang="osd", psm=PSM.OSD_ONLY)
+            self.api_osd = None if expresso else PyTessBaseAPI(path=tessdata, lang="osd", psm=PSM.OSD_ONLY)
         except Exception:
             self.api_osd = None
 
@@ -193,7 +198,7 @@ class Reconhecedor:
     def folha(self, pagina, folha: Folha, dpi: int | None = None) -> dict:
         import pymupdf
         t0 = time.time()
-        self.dpi = dpi or DPI
+        self.dpi = min(dpi or DPI, DPI_EXPRESSO) if self.expresso else (dpi or DPI)
         inteira = folha.situacao in ("digitalizada", "ilegivel", "ocr_ruim")
         nativas = []
         if folha.situacao in ("digitalizada", "mista"):
@@ -208,13 +213,14 @@ class Reconhecedor:
             if clip.is_empty or not _tem_tinta(pagina, clip, limite=0.0004):
                 continue
             com_tinta += 1
-            angulo, ps, dpi_usado = self._regiao(pagina, clip, permitir_giro=True, nativas=nativas)
+            angulo, ps, dpi_usado = self._regiao(pagina, clip, permitir_giro=not self.expresso,
+                                                    nativas=nativas)
             if inteira and n == 0:
                 angulo_folha = angulo
             for p in ps:
                 p["r"] = n
             palavras += ps
-            if inteira:
+            if inteira and not self.expresso:
                 palavras += self._faixas_margem(pagina, clip, angulo, ps)
 
         # texto próprio tem prioridade (carimbo do e-SAJ, rodapé do PJe, número de folha): item 7
@@ -343,7 +349,8 @@ class Reconhecedor:
                     continue
                 if not c:
                     continue
-                corrigido = numeros.corrigir_por_validacao(p["t"]) or self._reler_numero(pagina, p)
+                corrigido = numeros.corrigir_por_validacao(p["t"]) or (
+                    None if self.expresso else self._reler_numero(pagina, p))
                 if corrigido:
                     p.setdefault("orig", p["t"])
                     p["t"] = numeros.padronizar(corrigido)

@@ -7,7 +7,7 @@ RequestExecutionLevel user
 ManifestDPIAware true
 
 !define NOME "OCR Local"
-!define VERSAO "1.0.1"
+!define VERSAO "1.0.2"
 !define AUTOR "Leonardo Fontes Vasconcelos"
 !define CHAVE_DESINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\OCRLocal"
 ; Mesmo nome usado pelo programa (app.py) para indicar que está aberto
@@ -27,7 +27,7 @@ OutFile "${SAIDA}"
 InstallDir "$LOCALAPPDATA\Programs\OCR Local"
 InstallDirRegKey HKCU "Software\OCRLocal" "Pasta"
 BrandingText "${NOME} ${VERSAO} — ${AUTOR}"
-VIProductVersion "1.0.1.0"
+VIProductVersion "1.0.2.0"
 VIAddVersionKey /LANG=1046 "ProductName" "${NOME}"
 VIAddVersionKey /LANG=1046 "FileDescription" "Instalador do ${NOME}"
 VIAddVersionKey /LANG=1046 "LegalCopyright" "${AUTOR} — código próprio em CC0 1.0"
