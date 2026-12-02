@@ -104,6 +104,20 @@ def main():
             confere(f4["estado"] == "concluido" and f4["retomadas"] >= 5, f"retomado ({f4['retomadas']} folhas aproveitadas)")
             confere(not (d / "s3" / "grande_OCR.parcial.jsonl").exists(), "arquivo de retomada apagado ao final")
 
+            print("Cancelar e reenviar com outro modelo (regrava o arquivo de retomada)")
+            t5 = c.enviar(str(grande), pasta_destino=str(d / "s5"), modelo="preciso")
+            while c.estado(t5["id"])["folhas_feitas"] < 3:
+                time.sleep(0.2)
+            c.cancelar(t5["id"])
+            try:
+                c.aguardar(t5["id"])
+            except Cancelado:
+                pass
+            t6 = c.enviar(str(grande), pasta_destino=str(d / "s5"), modelo="rapido")
+            f6 = c.aguardar(t6["id"])
+            confere(f6["estado"] == "concluido" and f6["retomadas"] == 0,
+                    "concluído com o outro modelo, sem aproveitar folhas do modelo anterior")
+
             print("Encerramento")
             c._pedido("POST", "/api/v1/encerrar", {})
             srv.wait(10)

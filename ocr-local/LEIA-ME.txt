@@ -1,4 +1,4 @@
-OCR LOCAL 1.0.0
+OCR LOCAL 1.0.1
 Autor: Leonardo Fontes Vasconcelos
 
 O que é

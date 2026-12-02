@@ -262,6 +262,15 @@ def nomes_saida(destino_pdf: Path) -> dict:
             "gravando": Path(str(base) + ".gravando.tmp")}
 
 
+def _apagar(caminho: Path) -> None:
+    """Apaga antes de regravar. No Windows, abrir um arquivo OCULTO para sobrescrever é recusado
+    (PermissionError), mesmo sem nenhum programa usando o arquivo."""
+    try:
+        caminho.unlink()
+    except FileNotFoundError:
+        pass
+
+
 def _ocultar(caminho: Path) -> None:
     if sys.platform == "win32":
         try:
@@ -439,14 +448,17 @@ class Trabalho:
                 resultados = {}
         self.retomadas = len([f for f in alvo if f.indice in resultados])
         if not resultados:
+            _apagar(arqs["parcial"])
             arqs["parcial"].write_text(json.dumps(cabecalho) + "\n", encoding="utf-8")
             _ocultar(arqs["parcial"])
         else:
             # regrava sem eventual linha incompleta
+            _apagar(arqs["parcial"])
             with open(arqs["parcial"], "w", encoding="utf-8") as f:
                 f.write(json.dumps(cabecalho) + "\n")
                 for r in resultados.values():
                     f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            _ocultar(arqs["parcial"])
 
         faltam = [f for f in alvo if f.indice not in resultados]
         self.folhas_feitas = len(alvo) - len(faltam)
@@ -495,6 +507,7 @@ class Trabalho:
         self.etapa = "Gravando a cópia com o texto reconhecido…"
         self.restante_s = None
         tmp = arqs["gravando"]
+        _apagar(tmp)
         shutil.copyfile(origem, tmp)
         _ocultar(tmp)
         fonte = pymupdf.Font("helv")
@@ -548,6 +561,8 @@ class Trabalho:
             "resumo": resumo,
             "folhas": info_folhas,
         }
+        _apagar(arqs["manifesto"])
+        _apagar(arqs["relatorio"])
         arqs["manifesto"].write_text(json.dumps(manifesto, ensure_ascii=False, separators=(",", ":")),
                                      encoding="utf-8")
         from .relatorio import gerar_relatorio
@@ -576,8 +591,8 @@ def _mensagem_erro(e: Exception) -> str:
     if isinstance(e, ErroUsuario) and str(e):
         return str(e)
     if isinstance(e, PermissionError):
-        return ("O Windows não permitiu gravar na pasta de destino (o arquivo pode estar aberto em outro "
-                "programa). Feche o PDF de saída e tente de novo.")
+        return ("O Windows não permitiu gravar na pasta de destino. Se o PDF de saída estiver aberto num leitor de "
+                "PDF, feche-o; se a pasta for protegida (rede, OneDrive pausado, pasta do sistema), escolha outra.")
     if isinstance(e, FileNotFoundError):
         return "O arquivo não foi encontrado. Ele pode ter sido movido ou apagado."
     if isinstance(e, MemoryError):

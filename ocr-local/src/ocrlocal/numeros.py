@@ -107,6 +107,33 @@ def corrigir_palavra(texto: str) -> str:
     return texto
 
 
+def formatar(tipo: str, digitos: str) -> str:
+    """Forma padrão (a que o Pseudonimizador procura): 000.000.000-00, 00.000.000/0000-00,
+    0000000-00.0000.0.00.0000."""
+    d = re.sub(r"\D", "", digitos)
+    if tipo == "CPF":
+        return f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
+    if tipo == "CNPJ":
+        return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
+    return f"{d[:7]}-{d[7:9]}.{d[9:13]}.{d[13]}.{d[14:16]}.{d[16:]}"
+
+
+def padronizar(texto: str) -> str:
+    """Número válido (dígito verificador confere) lido com pontuação trocada ("529,982,247-25"): reescreve na
+    forma padrão, mantendo a pontuação de fora (vírgula final, parênteses). Os dígitos não mudam."""
+    for tipo in ("CNJ", "CNPJ", "CPF"):
+        m = PADROES[tipo].search(texto)
+        if m and VALIDADOR[tipo](m.group(0)):
+            if len(re.sub(r"\D", "", texto)) != len(re.sub(r"\D", "", m.group(0))):
+                return texto
+            antes, depois = texto[:m.start()], texto[m.end():]
+            # só reescreve quando o original tinha alguma pontuação (número corrido sem pontos fica como está)
+            if re.fullmatch(r"\d+", m.group(0)):
+                return texto
+            return antes + formatar(tipo, m.group(0)) + depois
+    return texto
+
+
 def corrigir_por_validacao(texto: str) -> str | None:
     """Tenta as confusões amplas quando a forma é de CPF/CNPJ/processo mas o dígito verificador não fecha.
     Só devolve a correção se ela fechar o dígito verificador; senão None."""

@@ -1,6 +1,6 @@
 # Caderno de requisitos do OCR Local: situação de cada item
 
-Situação em 02/12/2026, versão 1.0.0. "Testado" significa coberto por `testes/teste_ocr.py` ou
+Situação em 02/12/2026, versão 1.0.1. "Testado" significa coberto por `testes/teste_ocr.py` ou
 `testes/teste_api.py` com PDFs fictícios gerados por `testes/gerar_casos.py`. Nenhum teste foi feito com autos
 reais nem no Windows: o pacote Windows foi montado e conferido estaticamente, mas não executado (o Wine não
 funciona no ambiente em que foi construído). A primeira rodada no Windows, com autos reais, é a validação que
@@ -66,7 +66,9 @@ passa a "NEH3153"). (b) Junção de pedaços vizinhos que, juntos, formam CPF, C
 Validação por dígito verificador de CPF, CNPJ e processo (módulo 97, Resolução CNJ nº 65/2008). Se não fecha,
 tenta as confusões amplas (S/5, B/8, Z/2) e, se ainda não fechar, relê a caixa a 400 dpi só com dígitos; se
 nada fechar, o número vai para o relatório. Chassi: 17 caracteres, sem I, O ou Q (ISO 3779); I e O viram 1 e 0;
-tamanho diferente é sinalizado. Limitação: números sem padrão fixo (contrato, protocolo) separados por espaço
+tamanho diferente é sinalizado. (d) Desde a 1.0.1, CPF, CNPJ e processo que fecham o dígito verificador mas foram
+lidos com pontuação trocada ("529,982,247-25") são reescritos na forma padrão, que é a que o Pseudonimizador
+procura; os dígitos não mudam. Limitação: números sem padrão fixo (contrato, protocolo) separados por espaço
 não são juntados, porque não há como saber se o espaço é erro.
 
 **10.** As palavras são agrupadas em linhas visuais, da esquerda para a direita, o que mantém rótulo e valor
@@ -83,9 +85,12 @@ invisível é a Helvetica padrão do PDF (a mesma da 1.3.0), que cobre o Latin-1
 Windows-1252. Caracteres fora disso, como o hífen inseparável U+2011, não são gravados corretamente. O
 Tesseract raramente os produz.
 
-**13.** Palavra com confiança abaixo de 40 não é gravada: a área vai para o manifesto como trecho ilegível,
-sem texto. Entre 40 e 65, a palavra é gravada e contada como de baixa confiança. Os limites foram escolhidos
-por critério, não calibrados com manuscritos reais.
+**13.** Palavra com confiança abaixo de 40 e com forma de rabisco (símbolos, sem vogais) não é gravada: a área
+vai para o manifesto como trecho ilegível, sem texto. Palavra de baixa confiança com forma de palavra ou de
+número é gravada e contada como de baixa confiança, porque em cópias ruidosas o Tesseract dá confiança baixa
+a palavras certas, inclusive telefones, e descartá-las tirava esses dados da camada de texto (o que os faria
+escapar da troca). Consequência: num manuscrito, uma leitura errada com forma de palavra pode ser gravada; ela
+pesa na nota da folha. Os limites foram escolhidos por critério, não calibrados com manuscritos reais.
 
 **16.** Cada folha roda num processo auxiliar separado, com limite de 240 s. A folha que passa disso é
 interrompida e tentada de novo a 200 dpi; se falhar de novo, vai para o relatório, e o trabalho continua.
@@ -93,7 +98,10 @@ Testado com limite artificial de 0,05 s: o trabalho termina sem travar. O progre
 no arquivo de retomada; reenviar o mesmo PDF continua de onde parou (testado: cancelamento com 10 de 30
 folhas, retomada aproveitando as 10). Cache: se a saída completa do mesmo original, com o mesmo modelo, já
 existe e não foi alterada (hash conferido), ela é reaproveitada. Desempenho no ambiente de construção (4
-núcleos, 3 processos, cópias limpas): cerca de 0,7 s por folha. Em cópias reais, ruidosas, o tempo será
+núcleos, 3 processos, cópias limpas): cerca de 0,7 s por folha; em cópia simulada ruidosa e densa (cerca de 400
+palavras por folha), cerca de 2,2 s por folha. Na 1.0.1, a orientação passou a ser decidida pela detecção do
+Tesseract com uma só leitura em resolução cheia; a 1.0.0 relia em até cinco orientações as folhas com
+confiança média abaixo de 75, o que é comum em cópias reais. Em cópias reais, ruidosas, o tempo será
 maior; a 1.3.0 levava 13 s por folha no servidor de teste, num só núcleo.
 
 **17.** O registro técnico (`%LOCALAPPDATA%\OCRLocal\erros_tecnicos.log`) guarda só o tipo do erro e as linhas

@@ -47,6 +47,8 @@ def teste_numeros():
     confere(numeros.pode_juntar("529.982.", "247-25"), "junção de CPF partido")
     confere(numeros.corrigir_por_validacao("529.982.247-2S") == "529.982.247-25", "S no lugar de 5 fecha o DV")
     confere(numeros.chassi("9BWZZZ377VTO04251") == ("9BWZZZ377VT004251", False), "chassi com O corrigido")
+    confere(numeros.padronizar("529,982,247-25,") == "529.982.247-25,", "CPF válido com vírgulas padronizado")
+    confere(numeros.padronizar("529.982.247-24") == "529.982.247-24", "CPF inválido não é reescrito")
     confere(numeros.chassi("9BWZZZ377VTO004251")[1], "chassi com 18 caracteres sinalizado")
 
 

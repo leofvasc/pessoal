@@ -12,6 +12,7 @@ de lado na posição certa.
 from __future__ import annotations
 
 import math
+import re
 import time
 import unicodedata
 
@@ -114,73 +115,78 @@ class Reconhecedor:
         q = qualidade_texto([" ".join(p["t"] for p in boas)])
         return base * (0.25 + 2.5 * min(q, 0.3))
 
-    def _osd(self, pagina, clip) -> int | None:
-        """Ângulo de desenho (prerotate) sugerido pela OSD, ou None se a OSD não tiver segurança."""
+    def _osd(self, pagina, clip) -> tuple[int | None, float]:
+        """(ângulo de desenho sugerido pela OSD, confiança), ou (None, 0) se a OSD não tiver segurança."""
         if self.api_osd is None:
-            return None
+            return None, 0.0
         import pymupdf
         r = pymupdf.Rect(clip)
         if min(r.width, r.height) < 144:     # menos de 2 polegadas: pouca coisa para decidir
-            return None
+            return None, 0.0
         try:
             pix, _, dpi = self._desenhar(pagina, clip, 0, DPI_OSD)
             self.api_osd.SetImageBytes(bytes(pix.samples), pix.width, pix.height, pix.n, pix.stride)
             self.api_osd.SetSourceResolution(dpi)
             res = self.api_osd.DetectOrientationScript()
         except Exception:
-            return None
+            return None, 0.0
         if not res or res.get("orient_conf", 0) < 1.0:
-            return None
+            return None, 0.0
         # orient_deg é o giro do texto na imagem; desenhar com prerotate(360 - orient_deg) o endireita
-        return (360 - int(res["orient_deg"])) % 360
+        return (360 - int(res["orient_deg"])) % 360, float(res["orient_conf"])
 
     def _regiao(self, pagina, clip, permitir_giro: bool, nativas=(), psm_bloco: bool = False
                 ) -> tuple[int, list[dict], int]:
         """Reconhece uma região (`clip` no espaço visível) na melhor orientação. Devolve (ângulo, palavras em
-        coordenadas não giradas, dpi). As palavras sobre texto próprio não contam na escolha da orientação."""
+        coordenadas não giradas, dpi). As palavras sobre texto próprio não contam na escolha da orientação.
+
+        Desempenho (1.0.1): a orientação sugerida pela detecção do Tesseract (OSD, menos de meio segundo) é lida
+        uma vez só; se a leitura for aceitável, termina aí. Só quando a leitura não é aceitável as outras
+        orientações são comparadas, e em resolução baixa (150 dpi); a leitura final em resolução cheia é feita
+        uma única vez, na orientação vencedora. Na 1.0.0, cópias reais com confiança abaixo de 75 eram lidas
+        até cinco vezes em resolução cheia."""
         api = self.api_bloco if psm_bloco else self.api
-        ordem = [0]
-        if permitir_giro:
-            sugerido = self._osd(pagina, clip)
-            if sugerido:
-                ordem = [sugerido, 0]
-            ordem += [a for a in (180, 90, 270) if a not in ordem]
-        tentativas: dict[int, tuple] = {}
-        for n, angulo in enumerate(ordem):
-            pix, mat, dpi = self._desenhar(pagina, clip, angulo, self.dpi)
-            palavras = self._ler(api, pix, dpi)
+        sugerido, conf_osd = (self._osd(pagina, clip) if permitir_giro else (None, 0.0))
+        primeiro = sugerido if sugerido is not None else 0
+
+        def ler(angulo, dpi):
+            pix, mat, dpi_r = self._desenhar(pagina, clip, angulo, dpi)
+            palavras = self._ler(api, pix, dpi_r)
             for p in palavras:
                 p["q"], p["d"] = _transformar(p["px"], mat)
             proprias = [p for p in palavras if not (nativas and _sobrepoe(p["q"], nativas))]
-            pont = self._pontuacao(proprias)
-            tentativas[angulo] = (pont, angulo, palavras, mat, dpi)
             confs = [p["c"] for p in proprias if len(p["t"]) >= 2 and not p.get("vert")]
             media = sum(confs) / len(confs) if confs else 0
             portugues = qualidade_texto([" ".join(p["t"] for p in proprias if not p.get("vert"))]) >= 0.05
-            if media >= 75 and len(confs) >= 3 and (angulo == 0 or portugues):
-                break          # leitura boa nesta orientação
-            if n == 0 and angulo == 0 and len(confs) < 3:
-                break          # quase nada para ler (carimbo, folha quase em branco): não vale girar
-        melhor = max(tentativas.values(), key=lambda x: x[0])
-        # girar exige vantagem clara sobre a posição original (texto sem português, como tabelas de códigos,
-        # não pode girar uma folha que está em pé)
-        if melhor[1] != 0:
-            if 0 not in tentativas:
-                pix, mat, dpi = self._desenhar(pagina, clip, 0, self.dpi)
-                palavras = self._ler(api, pix, dpi)
-                for p in palavras:
-                    p["q"], p["d"] = _transformar(p["px"], mat)
-                proprias = [p for p in palavras if not (nativas and _sobrepoe(p["q"], nativas))]
-                tentativas[0] = (self._pontuacao(proprias), 0, palavras, mat, dpi)
-            if melhor[0] < 1.5 * tentativas[0][0] + 50:
-                melhor = tentativas[0]
-        _, angulo, palavras, mat, dpi = melhor
-        palavras = [p for p in palavras if not p.get("vert")]
+            return {"palavras": palavras, "dpi": dpi_r, "pont": self._pontuacao(proprias), "n": len(confs),
+                    "media": media, "pt": portugues}
+
+        r = ler(primeiro, self.dpi)
+        aceitavel = r["n"] >= 3 and (r["media"] >= 60 or (r["pt"] and r["media"] >= 45))
+        quase_vazia = r["n"] < 3 and primeiro == 0
+        # girar exige prova: OSD confiante e texto em português na leitura girada
+        giro_confirmado = primeiro == 0 or (conf_osd >= 2.0 and r["pt"])
+        if not permitir_giro or quase_vazia or (aceitavel and giro_confirmado):
+            return self._fechar(primeiro, r)
+
+        # leitura duvidosa: compara as quatro orientações em resolução baixa
+        pontos = {a: ler(a, DPI_OSD)["pont"] for a in (0, 90, 180, 270)}
+        melhor = max(pontos, key=pontos.get)
+        # texto sem português (tabelas de códigos) não pode girar uma folha que está em pé
+        if melhor != 0 and pontos[melhor] < 1.5 * pontos[0] + 20:
+            melhor = 0
+        if melhor == primeiro:
+            return self._fechar(primeiro, r)
+        return self._fechar(melhor, ler(melhor, self.dpi))
+
+    @staticmethod
+    def _fechar(angulo: int, r: dict) -> tuple[int, list[dict], int]:
+        palavras = [p for p in r["palavras"] if not p.get("vert")]
         for p in palavras:
             p.pop("px", None)
             p.pop("vert", None)
             p["a"] = angulo
-        return angulo, palavras, dpi
+        return angulo, palavras, r["dpi"]
 
     # ------------------------------------------------------------------ folha
 
@@ -215,8 +221,15 @@ class Reconhecedor:
         if nativas:
             palavras = [p for p in palavras if not _sobrepoe(p["q"], nativas)]
 
-        descartadas = [p for p in palavras if p["c"] < CONF_DESCARTE]
-        palavras = [p for p in palavras if p["c"] >= CONF_DESCARTE]
+        # Confiança baixa sozinha não basta para descartar: em cópia ruidosa o Tesseract dá confiança baixa a
+        # palavras certas (inclusive números). Descarta só o que, além de baixa confiança, tem forma de rabisco
+        # (manuscrito, assinatura, ruído); palavra ou número plausível é mantido e contado como de baixa confiança.
+        descartadas = [p for p in palavras if p["c"] < CONF_DESCARTE and not _plausivel(p["t"])]
+        palavras = [p for p in palavras if p["c"] >= CONF_DESCARTE or _plausivel(p["t"])]
+        # só conta como trecho ilegível o que tem tamanho de palavra; pontinhos de sujeira não geram alerta
+        descartadas = [p for p in descartadas if len(p["t"]) >= 3]
+        if len(descartadas) < 2:
+            descartadas = []
         linhas = _ordenar(palavras)
         alertas_num = self._numeros(pagina, linhas)
         palavras = [p for l in linhas for p in l]
@@ -244,8 +257,10 @@ class Reconhecedor:
         }
 
     def _faixas_margem(self, pagina, clip, angulo: int, ja_lidas: list[dict]) -> list[dict]:
-        """Item 11: carimbos e textos verticais de margem dentro da imagem. Examina as quatro faixas de margem;
-        onde há tinta e o OCR principal não leu nada com segurança, lê a faixa nos dois sentidos ao longo dela."""
+        """Item 11: carimbos e textos verticais de margem dentro da imagem. Examina as duas margens laterais do
+        conteúdo em pé (onde ficam os carimbos verticais); onde há tinta de texto e o OCR principal não leu nada
+        com segurança, lê a faixa nos dois sentidos ao longo dela. Bordas escuras de digitalização (sombra do
+        scanner) não disparam releitura."""
         import pymupdf
         r = pymupdf.Rect(clip)
         fx, fy = r.width * MARGEM_FAIXA, r.height * MARGEM_FAIXA
@@ -255,11 +270,14 @@ class Reconhecedor:
             "sup": (pymupdf.Rect(r.x0, r.y0, r.x1, r.y0 + fy), (0, 180)),
             "inf": (pymupdf.Rect(r.x0, r.y1 - fy, r.x1, r.y1), (0, 180)),
         }
+        laterais = ("esq", "dir") if angulo in (0, 180) else ("sup", "inf")
         novas = []
         for _nome, (faixa, angulos) in faixas.items():
+            if _nome not in laterais:
+                continue
             faixa_np = faixa * pagina.derotation_matrix
             seguras = [p for p in ja_lidas if p["c"] >= 60 and pymupdf.Rect(p["q"]).intersects(faixa_np)]
-            if len(seguras) >= 3 or not _tem_tinta(pagina, faixa):
+            if len(seguras) >= 3 or not _tem_tinta(pagina, faixa) or _tem_tinta(pagina, faixa, limite=0.20):
                 continue
             melhor = None
             for a in angulos:
@@ -317,12 +335,18 @@ class Reconhecedor:
                         alertas.append({"tipo": "CHASSI", "texto": p["t"], "caixa": [round(v, 1) for v in p["q"]]})
                     continue
                 c = numeros.classificar_numero(p["t"])
-                if not c or c[1]:
+                if c and c[1]:
+                    padrao = numeros.padronizar(p["t"])
+                    if padrao != p["t"]:
+                        p.setdefault("orig", p["t"])
+                        p["t"] = padrao
+                    continue
+                if not c:
                     continue
                 corrigido = numeros.corrigir_por_validacao(p["t"]) or self._reler_numero(pagina, p)
                 if corrigido:
                     p.setdefault("orig", p["t"])
-                    p["t"] = corrigido
+                    p["t"] = numeros.padronizar(corrigido)
                     continue
                 p["f"] = "numero_invalido"
                 alertas.append({"tipo": c[0], "texto": p["t"], "caixa": [round(v, 1) for v in p["q"]]})
@@ -392,6 +416,22 @@ def _sobrepoe(q, nativas) -> bool:
         if ix * iy / area > 0.4:
             return True
     return False
+
+
+_VOGAIS = set("aeiouáéíóúâêôãõàAEIOUÁÉÍÓÚÂÊÔÃÕÀ")
+
+
+def _plausivel(t: str) -> bool:
+    """Forma de palavra do português ou de número de documento (não garante que a leitura esteja certa)."""
+    nucleo = t.strip(".,;:!?()[]\"'«»“”-–—")
+    if not nucleo:
+        return False
+    if re.fullmatch(r"[\d.,/\-–()]+", nucleo):
+        return sum(c.isdigit() for c in nucleo) >= 2
+    if re.fullmatch(r"[A-Za-zÀ-ÿ]+(?:-[A-Za-zÀ-ÿ]+)*", nucleo):
+        return len(nucleo) == 1 and nucleo.lower() in "aeoé" or (len(nucleo) >= 2 and any(c in _VOGAIS for c in nucleo))
+    # mistura de letras e dígitos (placa, chassi, código): aceita se tiver poucos símbolos
+    return sum(c.isalnum() for c in nucleo) >= 0.85 * len(nucleo) and len(nucleo) >= 3
 
 
 def _uniao(a, b):
