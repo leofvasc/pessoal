@@ -1,0 +1,24 @@
+# Configuração do Cloudflare Pages para o Tomo.
+# ATENÇÃO: "name" define o endereço gravado nas etiquetas (name.pages.dev).
+# Confira o endereço definitivo antes de gravar a primeira etiqueta e nunca
+# renomeie nem apague o projeto depois disso.
+name = "tomo"
+pages_build_output_dir = "public"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tomo-db"
+# Substitua pelo identificador mostrado por "npx wrangler d1 create tomo-db".
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[vars]
+# Iterações do PBKDF2. Medido para caber no limite de 10 ms de CPU do plano gratuito.
+PBKDF2_ITERATIONS = "30000"
+
+# Capas no R2 (opcional). Sem este bloco, as capas são reduzidas no navegador
+# e guardadas no próprio D1. Para usar o R2, crie o bucket e descomente:
+# [[r2_buckets]]
+# binding = "COVERS"
+# bucket_name = "tomo-capas"
